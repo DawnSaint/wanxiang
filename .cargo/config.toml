@@ -1,0 +1,12 @@
+# Rune is consumed from git. Let cargo drive the `git` CLI so the environment's
+# git proxy override below is honoured even when the cargo git library is picky.
+[net]
+git-fetch-with-cli = true
+
+# The machine-wide git config points github.com at a local proxy that is not
+# always running. Clear it for heredoc-style config so cargo/git can reach
+# github.com directly. Remove these three keys if your network needs the proxy.
+[env]
+GIT_CONFIG_COUNT = "1"
+GIT_CONFIG_KEY_0 = "http.https://github.com.proxy"
+GIT_CONFIG_VALUE_0 = ""

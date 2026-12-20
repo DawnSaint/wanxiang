@@ -1,0 +1,17 @@
+[package]
+name = "deskpulse"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "DeskPulse — a Rune desktop widget for markets, funds, FX, NPM, HN, AI research and coding-agent quotas"
+license = "MIT"
+
+[dependencies]
+rune = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+ureq = { version = "2.12", features = ["json", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+encoding_rs = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }

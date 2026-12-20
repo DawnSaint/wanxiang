@@ -1,0 +1,110 @@
+# DeskPulse — sources.toml
+# Every card below is one data source. Save this file while the app is running
+# and the backend reloads intervals, symbols and card visibility without a restart.
+# (Window shell settings — mode/backdrop/hotkey/size — apply at the next launch.)
+
+[ui]
+title = "DeskPulse"
+subtitle = "桌面行情 · 资讯 · 配额"
+# float   — floating always-on-top widget (config below decides pinning)
+# desktop — desktop-layer panel, never topmost
+# drawer  — quick panel, toggled by the global hotkey, Esc hides to tray
+mode = "float"
+# none | mica | mica_alt | acrylic   (Windows 11 22H2+; ignored elsewhere)
+backdrop = "acrylic"
+always_on_top = true
+width = 1240.0
+height = 920.0
+hotkey = "alt+w"
+start_hidden = false
+skip_taskbar = false
+# Minimum gap between two starts of the same card (manual refresh debounce).
+cooldown_ms = 3000
+# How often the UI re-reads "x seconds ago" labels and countdowns.
+tick_ms = 5000
+# Watch sources.toml and hot-reload intervals / symbols / enabled cards.
+hot_reload = true
+
+# ─────────────────────────────── 1. Stocks ───────────────────────────────
+[stocks]
+enabled = true
+title = "股票"
+interval_secs = 20
+# Tencent quote codes: sh/sz/bj = A-shares & indices, hk = Hong Kong, us = US.
+symbols = ["sh600519", "hk00700", "usAAPL", "sh000001"]
+
+# ─────────────────────────────── 2. Gold ─────────────────────────────────
+[gold]
+enabled = true
+title = "黄金"
+interval_secs = 45
+# International spot XAU (Sina hf_XAU, fallback gold-api.com) and SGE Au99.99.
+xau_name = "伦敦金现货"
+sge_name = "上金所 Au99.99"
+sge_code = "gds_AU9999"
+
+# ─────────────────────────────── 3. Funds ────────────────────────────────
+[funds]
+enabled = true
+title = "基金"
+interval_secs = 120
+# fundgz.1234567.com.cn estimates; falls back to the official NAV history.
+watch = [
+  { code = "161725", name = "招商中证白酒" },
+  { code = "110022", name = "易方达消费行业" },
+  { code = "005827", name = "易方达蓝筹精选" },
+]
+
+# ─────────────────────────────── 4. FX ───────────────────────────────────
+[fx]
+enabled = true
+title = "汇率"
+interval_secs = 1800
+base = "USD"
+quotes = ["CNY", "JPY", "HKD", "EUR"]
+
+# ─────────────────────────────── 5. NPM ──────────────────────────────────
+[npm]
+enabled = true
+title = "NPM 版本"
+interval_secs = 1800
+packages = ["typescript", "vite", "react", "pnpm"]
+
+# ─────────────────────────────── 6. Hacker News ──────────────────────────
+[hn]
+enabled = true
+title = "Hacker News"
+interval_secs = 600
+limit = 5
+
+# ─────────────────────────────── 7. IT frontier ──────────────────────────
+[it]
+enabled = true
+title = "IT 前沿"
+interval_secs = 1800
+hf_limit = 4
+lobsters_limit = 4
+
+# ─────────────────────────────── 8. Artificial Analysis ─────────────────
+[aa]
+enabled = true
+title = "模型榜 · AA"
+# The API is polled at most once per cache window; the 6 h local cache is authoritative.
+interval_secs = 21600
+cache_ttl_secs = 21600
+api_key_env = "ARTIFICIAL_ANALYSIS_API_KEY"
+base_url = "https://artificialanalysis.ai/api/v2/language/models/free"
+limit = 6
+
+# ─────────────────────────────── 9. AGY / Codex quota ────────────────────
+[quota]
+enabled = true
+title = "配额用量"
+interval_secs = 240
+providers = ["agy", "codex"]
+# AGY: runs this command and parses its stdout as JSON.
+agy_cmd = "agy usage --json"
+# Codex: JSON-RPC over stdio (`account/rateLimits/read`), with a local session
+# cache fallback under ~/.codex/sessions when the CLI is unavailable.
+codex_cmd = "codex app-server"
+# codex_cache_dir = "C:/Users/you/.codex/sessions"

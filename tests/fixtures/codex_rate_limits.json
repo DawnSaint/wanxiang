@@ -1,0 +1,1 @@
+{"rateLimits": {"planType": "plus", "primary": {"usedPercent": 23.0, "windowDurationMins": 300, "resetsAt": "2026-12-18T17:00:00+08:00"}, "secondary": {"usedPercent": 41.0, "windowDurationMins": 10080, "resetsAt": "2026-12-22T00:00:00+08:00"}, "credits": {"balance": 12.5}}}

@@ -1,0 +1,4 @@
+target/
+*.pdb
+shot_*.png
+frame_*.png

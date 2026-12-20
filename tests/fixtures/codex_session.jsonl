@@ -1,0 +1,2 @@
+{"type":"session_meta","payload":{"id":"s1"}}
+{"type": "event_msg", "payload": {"rate_limits": {"primary": {"used_percent": 12.5, "window_minutes": 300}, "secondary": {"used_percent": 35.0, "window_minutes": 10080}}}}
