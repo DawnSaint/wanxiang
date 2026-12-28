@@ -209,8 +209,8 @@ pub fn parse_nav_fallback(body: &str, requested_code: &str) -> Result<FundRow, S
 mod tests {
     use super::*;
 
-    const GZ_FIXTURE: &str = include_str!("../../tests/fixtures/fundgz_161725.txt");
-    const NAV_FIXTURE: &str = include_str!("../../tests/fixtures/fund_nav_161725.json");
+    const GZ_FIXTURE: &str = include_str!("../../../../tests/fixtures/fundgz_161725.txt");
+    const NAV_FIXTURE: &str = include_str!("../../../../tests/fixtures/fund_nav_161725.json");
     const HTML_404: &str = "<!doctype html><html><title>页面未找到</title></html>";
 
     #[test]

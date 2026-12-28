@@ -139,21 +139,34 @@ impl ItSource {
 
 impl Source for ItSource {
     fn fetch(&self) -> Result<CardPayload, SourceError> {
+        if !self.cfg.show_hf && !self.cfg.show_lobsters {
+            return Err(SourceError("未勾选任何资讯来源（请在配置中开启 HF 论文或 Lobsters）".into()));
+        }
         let mut tabs = Vec::new();
         let mut errors = Vec::new();
-        match self.fetch_hf() {
-            Ok(items) => tabs.push(HeadlineTab { label: "HF 论文".into(), items }),
-            Err(e) => errors.push(format!("HF：{e}")),
+        if self.cfg.show_hf {
+            match self.fetch_hf() {
+                Ok(items) => tabs.push(HeadlineTab { label: "HF 论文".into(), items }),
+                Err(e) => errors.push(format!("HF：{e}")),
+            }
         }
-        match self.fetch_lobsters() {
-            Ok(items) => tabs.push(HeadlineTab { label: "Lobsters".into(), items }),
-            Err(e) => errors.push(format!("Lobsters：{e}")),
+        if self.cfg.show_lobsters {
+            match self.fetch_lobsters() {
+                Ok(items) => tabs.push(HeadlineTab { label: "Lobsters".into(), items }),
+                Err(e) => errors.push(format!("Lobsters：{e}")),
+            }
         }
         if tabs.is_empty() {
             return Err(SourceError(errors.join("；")));
         }
+        let base_note = match (self.cfg.show_hf, self.cfg.show_lobsters) {
+            (true, true) => "来源：Hugging Face Daily Papers · Lobste.rs",
+            (true, false) => "来源：Hugging Face Daily Papers",
+            (false, true) => "来源：Lobste.rs",
+            (false, false) => "",
+        };
         let note = if errors.is_empty() {
-            Some("来源：Hugging Face Daily Papers · Lobste.rs".into())
+            Some(base_note.into())
         } else {
             Some(format!("部分来源不可用：{}", errors.join("；")))
         };
@@ -253,7 +266,7 @@ mod tests {
 
     #[test]
     fn parses_hn_fixture_with_fallback_urls_and_age() {
-        let fixture = include_str!("../../tests/fixtures/hn_front_page.json");
+        let fixture = include_str!("../../../../tests/fixtures/hn_front_page.json");
         let now = 1_800_000_000_000i64; // arbitrary "now" after the fixture timestamps
         let items = parse_hn(fixture, 5, now).unwrap();
         assert_eq!(items.len(), 3);
@@ -269,7 +282,7 @@ mod tests {
 
     #[test]
     fn parses_hf_fixture_sorted_by_upvotes() {
-        let fixture = include_str!("../../tests/fixtures/hf_daily_papers.json");
+        let fixture = include_str!("../../../../tests/fixtures/hf_daily_papers.json");
         let items = parse_hf(fixture, 2).unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].url, "https://huggingface.co/papers/2612.00002");
@@ -281,7 +294,7 @@ mod tests {
 
     #[test]
     fn parses_lobsters_fixture() {
-        let fixture = include_str!("../../tests/fixtures/lobsters_hottest.json");
+        let fixture = include_str!("../../../../tests/fixtures/lobsters_hottest.json");
         let items = parse_lobsters(fixture, 5).unwrap();
         assert_eq!(items.len(), 2);
         assert_eq!(items[0].title, "Magnolia, a free post-quantum CA operated in Europe");
@@ -297,5 +310,15 @@ mod tests {
         assert!(parse_hn("<html>", 5, 0).is_err());
         assert!(parse_hf("{}", 5).is_err());
         assert!(parse_lobsters("nope", 5).is_err());
+    }
+
+    #[test]
+    fn it_source_errors_when_both_tabs_disabled() {
+        let mut cfg = ItConfig::default();
+        cfg.show_hf = false;
+        cfg.show_lobsters = false;
+        let src = ItSource::new(&cfg, Arc::new(HttpClient::new()));
+        let err = src.fetch().unwrap_err();
+        assert!(err.0.contains("未勾选"));
     }
 }

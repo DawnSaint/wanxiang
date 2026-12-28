@@ -6,14 +6,28 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const DEFAULT_CONFIG_TEXT: &str = include_str!("../sources.toml");
+use crate::model::ModelSort;
+
+pub const DEFAULT_CONFIG_TEXT: &str = include_str!("../../../sources.toml");
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_columns() -> usize {
+    1
+}
+
+fn default_card_order() -> Vec<CardKind> {
+    CardKind::ALL.to_vec()
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Drawer,
-    Desktop,
     #[default]
+    Desktop,
     Float,
 }
 
@@ -24,6 +38,31 @@ impl Mode {
             Mode::Drawer => "drawer",
             Mode::Desktop => "desktop",
             Mode::Float => "float",
+        }
+    }
+}
+
+/// Default corner anchor within the monitor work area (excludes taskbar).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    #[default]
+    TopRight,
+    BottomRight,
+    TopLeft,
+    BottomLeft,
+    None,
+}
+
+impl Anchor {
+    #[allow(dead_code)]
+    pub fn label(self) -> &'static str {
+        match self {
+            Anchor::TopRight => "右上角",
+            Anchor::BottomRight => "右下角",
+            Anchor::TopLeft => "左上角",
+            Anchor::BottomLeft => "左下角",
+            Anchor::None => "自由位置",
         }
     }
 }
@@ -46,7 +85,8 @@ impl BackdropCfg {
 }
 
 /// The nine monitored data-source categories, in display order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CardKind {
     Stocks,
     Gold,
@@ -87,7 +127,23 @@ impl CardKind {
         }
     }
 
+    /// Default human-readable title shown when custom title is blank.
+    pub fn default_title(self) -> &'static str {
+        match self {
+            CardKind::Stocks => "股票",
+            CardKind::Gold => "黄金",
+            CardKind::Funds => "基金",
+            CardKind::Fx => "汇率",
+            CardKind::Npm => "NPM 版本",
+            CardKind::Hn => "Hacker News",
+            CardKind::It => "IT 前沿",
+            CardKind::Aa => "模型榜 · AA",
+            CardKind::Quota => "配额用量",
+        }
+    }
+
     /// Column of the three-column dashboard (masonry-style stacks).
+    #[allow(dead_code)]
     pub fn column(self) -> usize {
         match self {
             CardKind::Stocks | CardKind::Funds | CardKind::Npm => 0,
@@ -145,33 +201,45 @@ pub struct UiConfig {
     pub subtitle: String,
     pub mode: Mode,
     pub backdrop: BackdropCfg,
+    pub anchor: Anchor,
     pub always_on_top: bool,
+    #[serde(default = "default_columns")]
+    pub columns: usize,
     pub width: f32,
     pub height: f32,
     pub hotkey: String,
     pub start_hidden: bool,
     pub skip_taskbar: bool,
+    pub click_through: bool,
+    pub remember_position: bool,
     pub cooldown_ms: u64,
     pub tick_ms: u64,
     pub hot_reload: bool,
+    #[serde(default = "default_card_order")]
+    pub card_order: Vec<CardKind>,
 }
 
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            title: "DeskPulse".into(),
+            title: "万象".into(),
             subtitle: "桌面行情 · 资讯 · 配额".into(),
-            mode: Mode::Float,
-            backdrop: BackdropCfg::Acrylic,
-            always_on_top: true,
-            width: 1240.0,
-            height: 920.0,
+            mode: Mode::Desktop,
+            backdrop: BackdropCfg::None,
+            anchor: Anchor::TopRight,
+            always_on_top: false,
+            columns: default_columns(),
+            width: 680.0,
+            height: 720.0,
             hotkey: "alt+w".into(),
             start_hidden: false,
-            skip_taskbar: false,
+            skip_taskbar: true,
+            click_through: false,
+            remember_position: true,
             cooldown_ms: 3000,
             tick_ms: 5000,
             hot_reload: true,
+            card_order: default_card_order(),
         }
     }
 }
@@ -202,6 +270,10 @@ pub struct GoldConfig {
     pub enabled: bool,
     pub title: String,
     pub interval_secs: u64,
+    #[serde(default = "default_true")]
+    pub show_xau: bool,
+    #[serde(default = "default_true")]
+    pub show_sge: bool,
     pub xau_name: String,
     pub sge_name: String,
     pub sge_code: String,
@@ -213,6 +285,8 @@ impl Default for GoldConfig {
             enabled: true,
             title: "黄金".into(),
             interval_secs: 45,
+            show_xau: true,
+            show_sge: true,
             xau_name: "伦敦金现货".into(),
             sge_name: "上金所 Au99.99".into(),
             sge_code: "gds_AU9999".into(),
@@ -314,13 +388,25 @@ pub struct ItConfig {
     pub enabled: bool,
     pub title: String,
     pub interval_secs: u64,
+    #[serde(default = "default_true")]
+    pub show_hf: bool,
+    #[serde(default = "default_true")]
+    pub show_lobsters: bool,
     pub hf_limit: usize,
     pub lobsters_limit: usize,
 }
 
 impl Default for ItConfig {
     fn default() -> Self {
-        Self { enabled: true, title: "IT 前沿".into(), interval_secs: 1800, hf_limit: 4, lobsters_limit: 4 }
+        Self {
+            enabled: true,
+            title: "IT 前沿".into(),
+            interval_secs: 1800,
+            show_hf: true,
+            show_lobsters: true,
+            hf_limit: 4,
+            lobsters_limit: 4,
+        }
     }
 }
 
@@ -336,6 +422,14 @@ pub struct AaConfig {
     pub api_key: String,
     pub base_url: String,
     pub limit: usize,
+    #[serde(default)]
+    pub default_sort: ModelSort,
+    #[serde(default = "default_true")]
+    pub show_intelligence: bool,
+    #[serde(default = "default_true")]
+    pub show_speed: bool,
+    #[serde(default = "default_true")]
+    pub show_price: bool,
 }
 
 impl Default for AaConfig {
@@ -349,6 +443,10 @@ impl Default for AaConfig {
             api_key: String::new(),
             base_url: "https://artificialanalysis.ai/api/v2/language/models/free".into(),
             limit: 6,
+            default_sort: ModelSort::Intelligence,
+            show_intelligence: true,
+            show_speed: true,
+            show_price: true,
         }
     }
 }
@@ -413,66 +511,132 @@ impl AppConfig {
         Self::parse(&text)
     }
 
+    pub fn to_toml_string(&self) -> Result<String, toml::ser::Error> {
+        let body = toml::to_string_pretty(self)?;
+        Ok(format!(
+            "# 万象 (Myriad) — sources.toml\n\
+             # 可在应用内「配置」面板修改，或直接编辑本文件（保存后自动热重载）。\n\
+             # 窗口形态类设置（mode / backdrop / hotkey / width / height）在下次启动生效。\n\n\
+             {body}"
+        ))
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let mut normalized = self.clone();
+        normalized.normalize();
+        let text = normalized
+            .to_toml_string()
+            .map_err(|e| std::io::Error::other(format!("序列化配置失败: {e}")))?;
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text.as_bytes())?;
+        if std::fs::rename(&tmp, path).is_err() {
+            std::fs::write(path, text.as_bytes())?;
+            let _ = std::fs::remove_file(&tmp);
+        }
+        Ok(())
+    }
+
+    /// Returns all nine cards in the user-configured display order (always deduplicated and complete).
+    pub fn ordered_cards(&self) -> Vec<CardKind> {
+        let mut out = Vec::with_capacity(CardKind::ALL.len());
+        for kind in &self.ui.card_order {
+            if !out.contains(kind) {
+                out.push(*kind);
+            }
+        }
+        for kind in CardKind::ALL {
+            if !out.contains(&kind) {
+                out.push(kind);
+            }
+        }
+        out
+    }
+
     /// Keep the app usable even if a reload wrote odd values.
     pub fn normalize(&mut self) {
-        self.ui.width = self.ui.width.clamp(960.0, 4096.0);
-        self.ui.height = self.ui.height.clamp(600.0, 4096.0);
+        self.ui.card_order = self.ordered_cards();
+        self.ui.columns = self.ui.columns.clamp(1, 3);
+        self.ui.width = self.ui.width.clamp(360.0, 4096.0);
+        self.ui.height = self.ui.height.clamp(320.0, 4096.0);
         self.ui.cooldown_ms = self.ui.cooldown_ms.min(60_000);
         self.ui.tick_ms = self.ui.tick_ms.clamp(1_000, 60_000);
         if self.ui.title.trim().is_empty() {
-            self.ui.title = "DeskPulse".into();
+            self.ui.title = "万象".into();
         }
         if self.ui.hotkey.trim().is_empty() {
             self.ui.hotkey = "alt+w".into();
         }
-        for (meta, interval) in [
-            (CardKind::Stocks, &mut self.stocks.interval_secs),
-            (CardKind::Gold, &mut self.gold.interval_secs),
-            (CardKind::Funds, &mut self.funds.interval_secs),
-            (CardKind::Fx, &mut self.fx.interval_secs),
-            (CardKind::Npm, &mut self.npm.interval_secs),
-            (CardKind::Hn, &mut self.hn.interval_secs),
-            (CardKind::It, &mut self.it.interval_secs),
-            (CardKind::Aa, &mut self.aa.interval_secs),
-            (CardKind::Quota, &mut self.quota.interval_secs),
+        for interval in [
+            &mut self.stocks.interval_secs,
+            &mut self.gold.interval_secs,
+            &mut self.funds.interval_secs,
+            &mut self.fx.interval_secs,
+            &mut self.npm.interval_secs,
+            &mut self.hn.interval_secs,
+            &mut self.it.interval_secs,
+            &mut self.aa.interval_secs,
+            &mut self.quota.interval_secs,
         ] {
-            let _ = meta;
             *interval = (*interval).max(5);
         }
         self.aa.cache_ttl_secs = self.aa.cache_ttl_secs.max(60);
+        for s in &mut self.stocks.symbols {
+            *s = s.trim().to_owned();
+        }
+        self.stocks.symbols.retain(|s| !s.is_empty());
         if self.stocks.symbols.is_empty() {
             self.stocks.symbols = StocksConfig::default().symbols;
         }
+        for item in &mut self.funds.watch {
+            item.code = item.code.trim().to_owned();
+            item.name = item.name.trim().to_owned();
+        }
+        self.funds.watch.retain(|w| !w.code.is_empty());
         if self.funds.watch.is_empty() {
             self.funds.watch = FundsConfig::default().watch;
         }
         if self.fx.base.trim().is_empty() {
             self.fx.base = "USD".into();
         }
-        if self.fx.quotes.is_empty() {
-            self.fx.quotes = FxConfig::default().quotes;
-        }
         self.fx.base = self.fx.base.trim().to_uppercase();
         for q in &mut self.fx.quotes {
             *q = q.trim().to_uppercase();
         }
+        self.fx.quotes.retain(|q| !q.is_empty());
+        if self.fx.quotes.is_empty() {
+            self.fx.quotes = FxConfig::default().quotes;
+        }
+        for p in &mut self.npm.packages {
+            *p = p.trim().to_owned();
+        }
+        self.npm.packages.retain(|s| !s.is_empty());
         if self.npm.packages.is_empty() {
             self.npm.packages = NpmConfig::default().packages;
         }
-        for list in [
-            &mut self.stocks.symbols,
-            &mut self.npm.packages,
-            &mut self.quota.providers,
-        ] {
-            list.retain(|s| !s.trim().is_empty());
+        for p in &mut self.quota.providers {
+            *p = p.trim().to_ascii_lowercase();
         }
+        self.quota.providers.retain(|s| !s.is_empty());
         if self.quota.providers.is_empty() {
             self.quota.providers = QuotaConfig::default().providers;
+        }
+        if self.gold.sge_code.trim().is_empty() {
+            self.gold.sge_code = GoldConfig::default().sge_code;
+        } else {
+            self.gold.sge_code = self.gold.sge_code.trim().to_owned();
         }
         self.hn.limit = self.hn.limit.clamp(1, 15);
         self.it.hf_limit = self.it.hf_limit.clamp(1, 10);
         self.it.lobsters_limit = self.it.lobsters_limit.clamp(1, 10);
         self.aa.limit = self.aa.limit.clamp(1, 20);
+        if !self.aa.show_intelligence && !self.aa.show_speed && !self.aa.show_price {
+            self.aa.show_intelligence = true;
+        }
         if self.quota.agy_cmd.trim().is_empty() {
             self.quota.agy_cmd = QuotaConfig::default().agy_cmd;
         }
@@ -495,7 +659,7 @@ impl AppConfig {
         };
         CardMeta {
             kind,
-            title: if title.trim().is_empty() { kind.id().to_owned() } else { title.clone() },
+            title: if title.trim().is_empty() { kind.default_title().to_owned() } else { title.clone() },
             enabled,
             interval_secs,
         }
@@ -523,9 +687,14 @@ mod tests {
     fn shipped_config_parses_and_matches_defaults() {
         let cfg = AppConfig::parse(DEFAULT_CONFIG_TEXT).expect("sources.toml must parse");
         assert_eq!(cfg, AppConfig::builtin());
-        assert_eq!(cfg.ui.title, "DeskPulse");
-        assert_eq!(cfg.ui.mode, Mode::Float);
-        assert_eq!(cfg.ui.backdrop, BackdropCfg::Acrylic);
+        assert_eq!(cfg.ui.title, "万象");
+        assert_eq!(cfg.ui.mode, Mode::Desktop);
+        assert_eq!(cfg.ui.backdrop, BackdropCfg::None);
+        assert_eq!(cfg.ui.anchor, Anchor::TopRight);
+        assert!(!cfg.ui.always_on_top);
+        assert!(cfg.ui.skip_taskbar);
+        assert!(!cfg.ui.click_through);
+        assert!(cfg.ui.remember_position);
         assert_eq!(cfg.cards().len(), 9);
         assert!(cfg.cards().iter().all(|c| c.enabled));
         assert_eq!(cfg.stocks.symbols, ["sh600519", "hk00700", "usAAPL", "sh000001"]);
@@ -558,7 +727,8 @@ mod tests {
         assert_eq!(cfg.ui.backdrop, BackdropCfg::None);
         assert_eq!(cfg.ui.hotkey, "alt+space");
         assert_eq!(cfg.ui.cooldown_ms, 60_000);
-        assert_eq!(cfg.ui.width, 1240.0);
+        assert_eq!(cfg.ui.width, 680.0);
+        assert_eq!(cfg.ui.anchor, Anchor::TopRight);
         // Interval is clamped to a sane floor, card can be disabled.
         assert_eq!(cfg.stocks.interval_secs, 5);
         assert!(!cfg.card(CardKind::Stocks).enabled);
@@ -573,5 +743,31 @@ mod tests {
     fn invalid_toml_is_reported() {
         let err = AppConfig::parse("[ui\nmode = ").unwrap_err();
         assert!(matches!(err, ConfigError::Parse(_)));
+    }
+
+    #[test]
+    fn config_saves_and_round_trips_custom_order_and_item_flags() {
+        let mut cfg = AppConfig::builtin();
+        cfg.ui.card_order = vec![CardKind::Quota, CardKind::Stocks, CardKind::Quota];
+        cfg.stocks.enabled = false;
+        cfg.stocks.symbols = vec!["usNVDA".into(), "hk00700".into()];
+        cfg.gold.show_xau = false;
+        cfg.gold.sge_code = "gds_AUTD".into();
+        cfg.it.show_lobsters = false;
+        cfg.it.hf_limit = 7;
+        cfg.aa.default_sort = ModelSort::Speed;
+        cfg.aa.show_price = false;
+        cfg.normalize();
+
+        assert_eq!(cfg.ui.card_order.len(), 9);
+        assert_eq!(cfg.ui.card_order[0], CardKind::Quota);
+        assert_eq!(cfg.ui.card_order[1], CardKind::Stocks);
+
+        let dir = std::env::temp_dir().join(format!("myriad-cfg-test-{}", std::process::id()));
+        let path = dir.join("sources.toml");
+        cfg.save(&path).expect("save sources.toml");
+        let loaded = AppConfig::load(&path).expect("reload sources.toml");
+        assert_eq!(loaded, cfg);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

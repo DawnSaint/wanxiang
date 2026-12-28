@@ -539,7 +539,7 @@ fn fetch_codex_via_app_server(cmd: &str) -> Result<ProviderQuota, String> {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
-            "params": { "clientInfo": { "name": "deskpulse", "title": "DeskPulse", "version": env!("CARGO_PKG_VERSION") } }
+            "params": { "clientInfo": { "name": "myriad", "title": "Myriad", "version": env!("CARGO_PKG_VERSION") } }
         });
         write_line(&mut stdin, &init)?;
         let init_resp = wait_for_id(&line_rx, 1, Duration::from_secs(3))?;
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn parses_agy_claude_style_windows() {
-        let fixture = include_str!("../../tests/fixtures/agy_usage.json");
+        let fixture = include_str!("../../../../tests/fixtures/agy_usage.json");
         let q = parse_agy_usage(fixture).unwrap();
         assert_eq!(q.provider, "AGY");
         assert!(q.ok);
@@ -676,7 +676,7 @@ mod tests {
 
     #[test]
     fn parses_codex_rate_limits_fixture() {
-        let fixture = include_str!("../../tests/fixtures/codex_rate_limits.json");
+        let fixture = include_str!("../../../../tests/fixtures/codex_rate_limits.json");
         let value: Value = serde_json::from_str(fixture).unwrap();
         let q = parse_codex_rate_limits(&value).unwrap();
         assert_eq!(q.provider, "Codex");
@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn parses_codex_session_jsonl_cache() {
-        let fixture = include_str!("../../tests/fixtures/codex_session.jsonl");
+        let fixture = include_str!("../../../../tests/fixtures/codex_session.jsonl");
         let found = extract_codex_rate_limits_from_jsonl(fixture).expect("rate_limits entry");
         let q = parse_codex_rate_limits(&found).unwrap();
         assert_eq!(q.bars.len(), 2);

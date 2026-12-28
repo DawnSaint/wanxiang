@@ -208,7 +208,7 @@ pub fn parse_aa_models(body: &str) -> Result<Vec<ModelRow>, SourceError> {
 mod tests {
     use super::*;
 
-    const FIXTURE: &str = include_str!("../../tests/fixtures/aa_models_free.json");
+    const FIXTURE: &str = include_str!("../../../../tests/fixtures/aa_models_free.json");
 
     #[test]
     fn parses_enveloped_fixture_with_nested_evaluations() {

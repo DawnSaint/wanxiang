@@ -77,29 +77,42 @@ impl GoldSource {
 
 impl Source for GoldSource {
     fn fetch(&self) -> Result<CardPayload, SourceError> {
+        if !self.cfg.show_xau && !self.cfg.show_sge {
+            return Err(SourceError("未勾选任何黄金行情项（请在配置中开启伦敦金或上金所）".into()));
+        }
         let mut groups = Vec::new();
         let mut errors = Vec::new();
         let mut notes = Vec::new();
 
-        match self.fetch_xau() {
-            Ok((row, note)) => {
-                groups.push(QuoteGroup { label: "国际现货".into(), rows: vec![row] });
-                if let Some(n) = note {
-                    notes.push(n);
+        if self.cfg.show_xau {
+            match self.fetch_xau() {
+                Ok((row, note)) => {
+                    groups.push(QuoteGroup { label: "国际现货".into(), rows: vec![row] });
+                    if let Some(n) = note {
+                        notes.push(n);
+                    }
                 }
+                Err(e) => errors.push(format!("XAU/USD：{e}")),
             }
-            Err(e) => errors.push(format!("XAU/USD：{e}")),
         }
-        match self.fetch_sge() {
-            Ok(row) => groups.push(QuoteGroup { label: "上海黄金交易所".into(), rows: vec![row] }),
-            Err(e) => errors.push(format!("{}：{e}", self.cfg.sge_name)),
+        if self.cfg.show_sge {
+            match self.fetch_sge() {
+                Ok(row) => groups.push(QuoteGroup { label: "上海黄金交易所".into(), rows: vec![row] }),
+                Err(e) => errors.push(format!("{}：{e}", self.cfg.sge_name)),
+            }
         }
 
         if groups.is_empty() {
             return Err(SourceError(errors.join("；")));
         }
+        let default_note = match (self.cfg.show_xau, self.cfg.show_sge) {
+            (true, true) => "来源：新浪财经 · 现货金 / 上金所",
+            (true, false) => "来源：新浪财经 · 国际现货金",
+            (false, true) => "来源：新浪财经 · 上海黄金交易所",
+            (false, false) => "",
+        };
         let note = if notes.is_empty() {
-            Some("来源：新浪财经 · 现货金 / 上金所".to_owned())
+            Some(default_note.to_owned())
         } else {
             Some(notes.join(" · "))
         };
@@ -139,6 +152,16 @@ pub fn parse_sina_xau(text: &str, display_name: &str) -> Result<QuoteRow, Source
     })
 }
 
+fn sge_tag(key: &str) -> String {
+    match key.to_ascii_uppercase().as_str() {
+        "AU9999" => "Au99.99".into(),
+        "AUTD" => "Au(T+D)".into(),
+        "AGTD" => "Ag(T+D)".into(),
+        "AU100G" => "Au100g".into(),
+        _ => key.to_owned(),
+    }
+}
+
 /// Sina SGE feed: `price, 0, bid, ask, high, low, time, prev_close, open, volume, ..., date, name`
 pub fn parse_sina_gds(text: &str, code: &str, display_name: &str) -> Result<QuoteRow, SourceError> {
     let key = code.trim().strip_prefix("gds_").unwrap_or(code.trim());
@@ -162,7 +185,7 @@ pub fn parse_sina_gds(text: &str, code: &str, display_name: &str) -> Result<Quot
     Ok(QuoteRow {
         symbol: key.to_owned(),
         name,
-        tag: Some("Au99.99".into()),
+        tag: Some(sge_tag(key)),
         price: format_number(price, 2, true),
         change_text,
         change_pct,
@@ -174,8 +197,8 @@ pub fn parse_sina_gds(text: &str, code: &str, display_name: &str) -> Result<Quot
 mod tests {
     use super::*;
 
-    const XAU_FIXTURE: &str = include_str!("../../tests/fixtures/sina_hf_xau.txt");
-    const GDS_FIXTURE: &str = include_str!("../../tests/fixtures/sina_gds_au9999.txt");
+    const XAU_FIXTURE: &str = include_str!("../../../../tests/fixtures/sina_hf_xau.txt");
+    const GDS_FIXTURE: &str = include_str!("../../../../tests/fixtures/sina_gds_au9999.txt");
 
     #[test]
     fn parses_sina_xau_fixture() {
@@ -204,5 +227,18 @@ mod tests {
         assert!(parse_sina_gds(empty, "gds_AUTD", "黄金延期").is_err());
         let other = r#"var hq_str_hf_GC="3820.24,1.31";"#;
         assert!(parse_sina_xau(other, "X").is_err());
+    }
+
+    #[test]
+    fn sge_tag_adapts_to_contract_and_disabled_items_error() {
+        assert_eq!(sge_tag("AU9999"), "Au99.99");
+        assert_eq!(sge_tag("AUTD"), "Au(T+D)");
+        assert_eq!(sge_tag("AGTD"), "Ag(T+D)");
+        let mut cfg = GoldConfig::default();
+        cfg.show_xau = false;
+        cfg.show_sge = false;
+        let src = GoldSource::new(&cfg, Arc::new(HttpClient::new()));
+        let err = src.fetch().unwrap_err();
+        assert!(err.0.contains("未勾选"));
     }
 }

@@ -28,12 +28,14 @@ pub enum EngineCmd {
     RefreshAll,
     /// Re-read `sources.toml` now instead of waiting for the file watcher.
     ReloadConfig,
+    /// Apply a configuration already updated and saved by the in-app editor.
+    ApplyConfig(Arc<AppConfig>),
 }
 
-/// Resolve where `sources.toml` lives: `DESKPULSE_CONFIG`, then the working
+/// Resolve where `sources.toml` lives: `MYRIAD_CONFIG`, then the working
 /// directory, then next to the executable.
 pub fn config_path() -> PathBuf {
-    if let Some(p) = std::env::var_os("DESKPULSE_CONFIG").filter(|v| !v.is_empty()) {
+    if let Some(p) = std::env::var_os("MYRIAD_CONFIG").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
     }
     let cwd = std::env::current_dir().unwrap_or_default().join("sources.toml");
@@ -54,12 +56,12 @@ pub fn config_path() -> PathBuf {
 /// Local snapshot cache folder (never inside the source tree when installed).
 pub fn cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
-        return PathBuf::from(dir).join("DeskPulse").join("cache");
+        return PathBuf::from(dir).join("Myriad").join("cache");
     }
     if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
-        return PathBuf::from(home).join(".cache").join("deskpulse");
+        return PathBuf::from(home).join(".cache").join("myriad");
     }
-    std::env::temp_dir().join("deskpulse-cache")
+    std::env::temp_dir().join("myriad-cache")
 }
 
 fn cache_file(dir: &Path, kind: CardKind) -> PathBuf {
@@ -86,18 +88,48 @@ fn write_cache(dir: &Path, kind: CardKind, snapshot: &Snapshot) {
 }
 
 /// Fingerprint of everything that affects one card's fetch, so a reload only
-/// restarts the cards whose configuration actually changed.
+/// restarts the cards whose fetch inputs actually changed (ignoring UI-only fields
+/// like card titles, order, or AA column visibility).
 fn fingerprint(kind: CardKind, cfg: &AppConfig) -> String {
     let value = match kind {
-        CardKind::Stocks => serde_json::to_value(&cfg.stocks),
-        CardKind::Gold => serde_json::to_value(&cfg.gold),
-        CardKind::Funds => serde_json::to_value(&cfg.funds),
-        CardKind::Fx => serde_json::to_value(&cfg.fx),
-        CardKind::Npm => serde_json::to_value(&cfg.npm),
-        CardKind::Hn => serde_json::to_value(&cfg.hn),
-        CardKind::It => serde_json::to_value(&cfg.it),
-        CardKind::Aa => serde_json::to_value(&cfg.aa),
-        CardKind::Quota => serde_json::to_value(&cfg.quota),
+        CardKind::Stocks => serde_json::to_value((&cfg.stocks.enabled, &cfg.stocks.interval_secs, &cfg.stocks.symbols)),
+        CardKind::Gold => serde_json::to_value((
+            &cfg.gold.enabled,
+            &cfg.gold.interval_secs,
+            &cfg.gold.show_xau,
+            &cfg.gold.show_sge,
+            &cfg.gold.xau_name,
+            &cfg.gold.sge_name,
+            &cfg.gold.sge_code,
+        )),
+        CardKind::Funds => serde_json::to_value((&cfg.funds.enabled, &cfg.funds.interval_secs, &cfg.funds.watch)),
+        CardKind::Fx => serde_json::to_value((&cfg.fx.enabled, &cfg.fx.interval_secs, &cfg.fx.base, &cfg.fx.quotes)),
+        CardKind::Npm => serde_json::to_value((&cfg.npm.enabled, &cfg.npm.interval_secs, &cfg.npm.packages)),
+        CardKind::Hn => serde_json::to_value((&cfg.hn.enabled, &cfg.hn.interval_secs, &cfg.hn.limit)),
+        CardKind::It => serde_json::to_value((
+            &cfg.it.enabled,
+            &cfg.it.interval_secs,
+            &cfg.it.show_hf,
+            &cfg.it.show_lobsters,
+            &cfg.it.hf_limit,
+            &cfg.it.lobsters_limit,
+        )),
+        CardKind::Aa => serde_json::to_value((
+            &cfg.aa.enabled,
+            &cfg.aa.interval_secs,
+            &cfg.aa.cache_ttl_secs,
+            &cfg.aa.api_key_env,
+            &cfg.aa.api_key,
+            &cfg.aa.base_url,
+        )),
+        CardKind::Quota => serde_json::to_value((
+            &cfg.quota.enabled,
+            &cfg.quota.interval_secs,
+            &cfg.quota.providers,
+            &cfg.quota.agy_cmd,
+            &cfg.quota.codex_cmd,
+            &cfg.quota.codex_cache_dir,
+        )),
     };
     value.map(|v| v.to_string()).unwrap_or_default()
 }
@@ -163,7 +195,7 @@ impl Engine {
                 let ui = self.ui.clone();
                 let cache = self.cache.clone();
                 let http = self.http.clone();
-                let task = tokio::spawn(card_loop(kind, cfg, http, ui, cache, initial, notify.clone()));
+                let task = tokio::spawn(card_loop(kind, cfg, http, ui, cache, initial, notify.clone(), changed));
                 self.running.insert(kind, Running { fingerprint: fp, notify, task });
             }
         }
@@ -192,12 +224,13 @@ async fn card_loop(
     cache: PathBuf,
     initial: Option<Snapshot>,
     notify: Arc<Notify>,
+    force_initial: bool,
 ) {
     let id = kind.id().to_owned();
     let interval = Duration::from_secs(cfg.card(kind).interval_secs.max(1));
     let ttl_ms = (cfg.cache_ttl_secs(kind) as i64) * 1000;
     let mut last: Option<Snapshot> = initial;
-    let mut forced = false;
+    let mut forced = force_initial;
 
     loop {
         let now = now_ms();
@@ -279,12 +312,12 @@ pub fn spawn(
     cmd_rx: mpsc::UnboundedReceiver<EngineCmd>,
 ) {
     std::thread::Builder::new()
-        .name("deskpulse-engine".into())
+        .name("myriad-engine".into())
         .spawn(move || {
             let runtime = match tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
                 .enable_all()
-                .thread_name("deskpulse-io")
+                .thread_name("myriad-io")
                 .build()
             {
                 Ok(rt) => rt,
@@ -343,6 +376,10 @@ async fn run(
                     Some(EngineCmd::RefreshAll) => engine.refresh("all"),
                     Some(EngineCmd::ReloadConfig) => {
                         engine.reload_from_disk(&config_path);
+                        stamp = modified_stamp(&config_path);
+                    }
+                    Some(EngineCmd::ApplyConfig(new_cfg)) => {
+                        engine.apply_config(new_cfg);
                         stamp = modified_stamp(&config_path);
                     }
                     None => break,

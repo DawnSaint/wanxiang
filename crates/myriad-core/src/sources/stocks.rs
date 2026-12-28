@@ -161,7 +161,7 @@ pub fn parse_tencent(text: &str, wanted: &[&str]) -> Vec<QuoteRow> {
 mod tests {
     use super::*;
 
-    const FIXTURE_GBK: &[u8] = include_bytes!("../../tests/fixtures/tencent_gbk.txt");
+    const FIXTURE_GBK: &[u8] = include_bytes!("../../../../tests/fixtures/tencent_gbk.txt");
 
     #[test]
     fn parses_gbk_fixture_in_requested_order() {

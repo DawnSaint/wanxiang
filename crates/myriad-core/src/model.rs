@@ -158,7 +158,8 @@ pub struct ModelRow {
 }
 
 /// How the UI sorts the AA model table locally.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ModelSort {
     #[default]
     Intelligence,

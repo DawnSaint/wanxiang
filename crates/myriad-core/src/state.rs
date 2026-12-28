@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use rune::{Tx, Waker, WindowHandle};
 
-use crate::config::{AppConfig, CardKind, Mode};
+use crate::config::{Anchor, AppConfig, CardKind, Mode};
+use crate::editor::{ConfigEditor, EditorTab};
 use crate::engine::{self, Emit, EngineCmd};
 use crate::model::{ModelSort, Snapshot, UiEvent, age_label, now_ms};
 
@@ -30,7 +31,9 @@ pub fn set_window(handle: WindowHandle) {
 pub fn show_window(focus: bool) {
     if let Some(window) = window() {
         window.open();
-        if focus {
+        if crate::desktop::is_pinned() {
+            crate::desktop::enforce_pin(&window);
+        } else if focus {
             window.focus();
         }
     }
@@ -39,6 +42,52 @@ pub fn show_window(focus: bool) {
 pub fn hide_window() {
     if let Some(window) = window() {
         window.hide();
+    }
+}
+
+/// UI-thread shell actions triggered from outside `view()` (e.g. tray menu) or
+/// from hot-reloaded `cdylib` UI handlers so Win32/tray globals stay host-owned.
+#[derive(Clone, Copy, Debug)]
+pub enum UiAction {
+    HideWindow,
+    TogglePin,
+    ToggleClickThrough,
+    SetAnchor(Anchor),
+    ResetPosition,
+    OpenConfig,
+    Quit,
+}
+
+static PENDING_ACTIONS: OnceLock<Mutex<VecDeque<UiAction>>> = OnceLock::new();
+static UI_WAKER: OnceLock<Mutex<Option<Waker>>> = OnceLock::new();
+static TRAY_SYNC: OnceLock<Mutex<Option<Box<dyn Fn(bool, bool) + Send + Sync>>>> = OnceLock::new();
+
+pub fn post_action(action: UiAction) {
+    let cell = PENDING_ACTIONS.get_or_init(|| Mutex::new(VecDeque::new()));
+    if let Ok(mut queue) = cell.lock() {
+        queue.push_back(action);
+    }
+    let waker = UI_WAKER.get().and_then(|m| m.lock().ok()).and_then(|g| g.clone());
+    if let Some(wake) = waker {
+        wake();
+    } else if matches!(action, UiAction::Quit) {
+        request_quit();
+    }
+}
+
+pub fn set_tray_sync_hook(hook: impl Fn(bool, bool) + Send + Sync + 'static) {
+    let cell = TRAY_SYNC.get_or_init(|| Mutex::new(None));
+    if let Ok(mut slot) = cell.lock() {
+        *slot = Some(Box::new(hook));
+    }
+}
+
+fn notify_tray_sync(pinned: bool, click_through: bool) {
+    if let Some(cell) = TRAY_SYNC.get()
+        && let Ok(guard) = cell.lock()
+        && let Some(hook) = guard.as_ref()
+    {
+        hook(pinned, click_through);
     }
 }
 
@@ -94,6 +143,7 @@ pub struct State {
     pub cfg_error: Option<String>,
     pub cfg_path: PathBuf,
     pub cards: HashMap<CardKind, CardState>,
+    pub editor: ConfigEditor,
     pub aa_sort: ModelSort,
     pub it_tab: usize,
     pub now_ms: i64,
@@ -102,6 +152,11 @@ pub struct State {
     notice_until: Option<f64>,
     pub focus: bool,
     pub using_cache: bool,
+    pub desktop_pinned: bool,
+    pub click_through: bool,
+    pub demo_mode: bool,
+    last_dock_width: f32,
+    shell_queue: VecDeque<UiAction>,
     /// One-shot engine wiring, consumed by `setup`.
     inbox: Option<Arc<Mutex<Inbox>>>,
     cmd_tx: Option<tokio::sync::mpsc::UnboundedSender<EngineCmd>>,
@@ -110,6 +165,15 @@ pub struct State {
 }
 
 impl State {
+    /// Bump manually when changing a semantic `State` invariant that preserves all field
+    /// sizes, alignments, and offsets.
+    pub const SCHEMA_EPOCH: u64 = 1;
+
+    /// Deterministic 64-bit schema fingerprint covering `State` (all public + private field
+    /// offsets, size, alignment) and all nested config/editor/model types crossing the
+    /// `rune dev --cdylib` host <-> DLL boundary.
+    pub const SCHEMA_HASH: u64 = compute_state_schema_hash();
+
     pub fn new(cfg_path: PathBuf, cache_dir: PathBuf) -> Self {
         let mut cfg_error = None;
         let cfg = match std::fs::read_to_string(&cfg_path) {
@@ -139,12 +203,18 @@ impl State {
         for kind in CardKind::ALL {
             cards.insert(kind, CardState::default());
         }
+        let desktop_pinned = cfg.ui.mode == Mode::Desktop;
+        let click_through = cfg.ui.click_through;
+        let aa_sort = cfg.aa.default_sort;
+        let last_dock_width = crate::desktop::desktop_logical_width(&cfg);
+        let editor = ConfigEditor::new(&cfg);
         let mut state = Self {
             cfg: Arc::new(cfg),
             cfg_error,
             cfg_path,
             cards,
-            aa_sort: ModelSort::Intelligence,
+            editor,
+            aa_sort,
             it_tab: 0,
             now_ms: now_ms(),
             next_tick_at: 0.0,
@@ -152,6 +222,11 @@ impl State {
             notice_until: None,
             focus: true,
             using_cache: false,
+            desktop_pinned,
+            click_through,
+            demo_mode: false,
+            last_dock_width,
+            shell_queue: VecDeque::new(),
             inbox: Some(Arc::new(Mutex::new(Inbox::new()))),
             cmd_tx: Some(cmd_tx),
             cache_dir,
@@ -175,6 +250,10 @@ impl State {
             return;
         }
         self.started = true;
+        let waker_cell = UI_WAKER.get_or_init(|| Mutex::new(None));
+        if let Ok(mut slot) = waker_cell.lock() {
+            *slot = Some(waker.clone());
+        }
         let Some(inbox) = self.inbox.clone() else { return };
         let cmd_rx = RECEIVER.with(|cell| cell.borrow_mut().take());
         let sink: Emit = Arc::new(move |event: UiEvent| {
@@ -199,6 +278,9 @@ impl State {
 
     /// Drain engine events into state. Returns true when something visible changed.
     pub fn ingest(&mut self) -> bool {
+        if self.demo_mode {
+            return false;
+        }
         let Some(inbox) = &self.inbox else { return false };
         let events: Vec<UiEvent> = match inbox.lock() {
             Ok(mut guard) => guard.queue.drain(..).collect(),
@@ -237,6 +319,7 @@ impl State {
                         }
                         None => {
                             self.cfg_error = None;
+                            self.aa_sort = config.aa.default_sort;
                             self.cfg = config;
                             self.notice = Some("配置已热重载".into());
                             self.notice_until = Some(4.0);
@@ -253,6 +336,219 @@ impl State {
     pub fn set_notice(&mut self, text: impl Into<String>, now: f64, secs: f64) {
         self.notice = Some(text.into());
         self.notice_until = Some(now + secs);
+    }
+
+    /// Queue a window/tray shell action to run on the host EXE inside `sync_window_shell`.
+    /// This keeps Win32 subclassing and tray globals isolated to the host process across
+    /// `rune dev --cdylib` hot reloads.
+    pub fn queue_action(&mut self, action: UiAction) {
+        self.shell_queue.push_back(action);
+    }
+
+    /// Keeps desktop pinning, click-through state and window position in sync on the UI thread.
+    pub fn sync_window_shell(&mut self, t: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+
+        // 1. Drain tray/external UI actions plus any actions queued by UI/cdylib handlers.
+        let mut actions: Vec<UiAction> = PENDING_ACTIONS
+            .get()
+            .and_then(|cell| cell.lock().ok().map(|mut q| q.drain(..).collect()))
+            .unwrap_or_default();
+        actions.extend(self.shell_queue.drain(..));
+        for action in actions {
+            match action {
+                UiAction::HideWindow => {
+                    hide_window();
+                    self.focus = false;
+                    changed = true;
+                }
+                UiAction::TogglePin => {
+                    self.toggle_pin(t);
+                    changed = true;
+                }
+                UiAction::ToggleClickThrough => {
+                    self.toggle_click_through(t);
+                    changed = true;
+                }
+                UiAction::SetAnchor(anchor) => {
+                    self.anchor_window(anchor, t);
+                    changed = true;
+                }
+                UiAction::ResetPosition => {
+                    self.reset_position(t);
+                    changed = true;
+                }
+                UiAction::OpenConfig => {
+                    if self.click_through {
+                        self.toggle_click_through(t);
+                    }
+                    show_window(true);
+                    self.open_config(EditorTab::Overview);
+                    changed = true;
+                }
+                UiAction::Quit => {
+                    self.save_window_bounds();
+                    tx.quit();
+                    return true;
+                }
+            }
+        }
+
+        // 2. Attach Win32 desktop subclass / owner / restore bounds across recreation.
+        if let Some(handle) = window() {
+            let is_desktop = self.cfg.ui.mode == Mode::Desktop;
+            crate::desktop::set_locked_dock(is_desktop);
+            let is_new = crate::desktop::ensure_attached(&handle, self.desktop_pinned);
+            let target_dock_w = crate::desktop::desktop_logical_width(&self.cfg);
+            let dock_dirty = crate::desktop::take_dock_dirty();
+            let width_changed = is_desktop && (target_dock_w - self.last_dock_width).abs() > 0.5;
+            if is_desktop && (is_new || dock_dirty || width_changed) {
+                crate::desktop::apply_right_dock(&handle, target_dock_w);
+                self.last_dock_width = target_dock_w;
+                if self.click_through && is_new {
+                    let _ = handle.set_click_through(true);
+                }
+                if self.desktop_pinned && !self.editor.open {
+                    crate::desktop::enforce_pin(&handle);
+                }
+            } else if is_new {
+                if self.cfg.ui.remember_position
+                    && let Some(saved) = crate::desktop::load_bounds(&self.cache_dir)
+                {
+                    crate::desktop::apply_bounds(&handle, saved);
+                } else if self.cfg.ui.anchor != Anchor::None {
+                    crate::desktop::apply_anchor(&handle, self.cfg.ui.anchor);
+                }
+                if self.click_through {
+                    let _ = handle.set_click_through(true);
+                }
+                if self.desktop_pinned {
+                    crate::desktop::enforce_pin(&handle);
+                }
+            }
+            crate::desktop::set_text_input_mode(&handle, self.editor.open);
+            if !is_desktop
+                && self.cfg.ui.remember_position
+                && let Some(bounds) = crate::desktop::take_dirty_bounds(&handle)
+            {
+                let _ = crate::desktop::save_bounds(&self.cache_dir, bounds);
+            }
+        }
+
+        changed
+    }
+
+    pub fn open_config(&mut self, tab: EditorTab) {
+        self.editor.open_with(&self.cfg, tab);
+        if let Some(handle) = window() {
+            crate::desktop::set_text_input_mode(&handle, true);
+        }
+    }
+
+    pub fn close_config(&mut self) {
+        self.editor.close();
+        if let Some(handle) = window() {
+            crate::desktop::set_text_input_mode(&handle, false);
+        }
+    }
+
+    pub fn save_config(&mut self, now: f64) -> bool {
+        let next = match self.editor.validate_and_finalize() {
+            Ok(cfg) => cfg,
+            Err(_) => return false,
+        };
+        if let Err(err) = next.save(&self.cfg_path) {
+            self.editor.error = Some(format!("写入 sources.toml 失败：{err}"));
+            return false;
+        }
+        let next = Arc::new(next);
+        self.aa_sort = next.aa.default_sort;
+        self.it_tab = 0;
+        self.cfg_error = None;
+        self.cfg = next.clone();
+        self.cmd(EngineCmd::ApplyConfig(next));
+        self.close_config();
+        self.set_notice("配置已保存并生效", now, 3.0);
+        true
+    }
+
+    pub fn toggle_pin(&mut self, now: f64) {
+        self.desktop_pinned = !self.desktop_pinned;
+        if let Some(handle) = window() {
+            crate::desktop::set_pinned(&handle, self.desktop_pinned);
+        }
+        notify_tray_sync(self.desktop_pinned, self.click_through);
+        if self.desktop_pinned {
+            self.set_notice("已钉在桌面底层（Win+D 不最小化）", now, 3.0);
+        } else {
+            self.set_notice("已取消桌面置底", now, 3.0);
+        }
+    }
+
+    pub fn toggle_click_through(&mut self, now: f64) {
+        let next = !self.click_through;
+        if let Some(handle) = window() {
+            if let Err(err) = handle.set_click_through(next) {
+                self.set_notice(format!("切换鼠标穿透失败：{err}"), now, 4.0);
+                return;
+            }
+        }
+        self.click_through = next;
+        notify_tray_sync(self.desktop_pinned, self.click_through);
+        if next {
+            self.set_notice("已开启鼠标穿透 · 右键托盘菜单解除", now, 5.0);
+        } else {
+            self.set_notice("已解除鼠标穿透", now, 3.0);
+        }
+    }
+
+    pub fn anchor_window(&mut self, anchor: Anchor, now: f64) {
+        if let Some(handle) = window()
+            && let Some(bounds) = crate::desktop::apply_anchor(&handle, anchor)
+            && self.cfg.ui.remember_position
+        {
+            let _ = crate::desktop::save_bounds(&self.cache_dir, bounds);
+        }
+        self.set_notice(format!("已停靠到{}", anchor.label()), now, 2.5);
+    }
+
+    pub fn reset_position(&mut self, now: f64) {
+        if self.cfg.ui.mode == Mode::Desktop {
+            let target_w = crate::desktop::desktop_logical_width(&self.cfg);
+            if let Some(handle) = window() {
+                crate::desktop::apply_right_dock(&handle, target_w);
+                if self.desktop_pinned && !self.editor.open {
+                    crate::desktop::enforce_pin(&handle);
+                }
+            }
+            self.last_dock_width = target_w;
+            self.set_notice("已重新对齐屏幕右侧", now, 2.5);
+            return;
+        }
+        crate::desktop::clear_bounds(&self.cache_dir);
+        let anchor = if self.cfg.ui.anchor == Anchor::None {
+            Anchor::TopRight
+        } else {
+            self.cfg.ui.anchor
+        };
+        if let Some(handle) = window()
+            && let Some(bounds) = crate::desktop::apply_anchor(&handle, anchor)
+            && self.cfg.ui.remember_position
+        {
+            let _ = crate::desktop::save_bounds(&self.cache_dir, bounds);
+        }
+        self.set_notice(format!("已回到默认位置（{}）", anchor.label()), now, 3.0);
+    }
+
+    pub fn save_window_bounds(&self) {
+        if self.cfg.ui.mode == Mode::Desktop || !self.cfg.ui.remember_position {
+            return;
+        }
+        if let Some(handle) = window()
+            && let Some(bounds) = crate::desktop::current_bounds(&handle)
+        {
+            let _ = crate::desktop::save_bounds(&self.cache_dir, bounds);
+        }
     }
 
     /// Expire timed notices and the tick counter. Returns true when state changed.
@@ -355,6 +651,27 @@ pub fn card_visible(cfg: &AppConfig, kind: CardKind) -> bool {
 
 /// Handle a key outside any focused control. Returns true when consumed.
 pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if s.editor.open {
+        if ev.is_command('s') {
+            s.save_config(tx.clock());
+            return true;
+        }
+        if matches!(ev.key, rune::Key::Escape) {
+            s.close_config();
+            return true;
+        }
+        if ev.is_command('q') {
+            if window().is_some() {
+                s.save_window_bounds();
+                tx.quit();
+            } else {
+                s.queue_action(UiAction::Quit);
+                tx.request_poll();
+            }
+            return true;
+        }
+        return false;
+    }
     match &ev.key {
         rune::Key::Text(t) if t.eq_ignore_ascii_case("r") && !ev.mods.ctrl && !ev.mods.alt && !ev.mods.cmd => {
             s.refresh_all(tx.clock());
@@ -362,12 +679,19 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
         }
         rune::Key::Escape => {
             if s.cfg.ui.mode == Mode::Drawer {
-                hide_window();
+                s.queue_action(UiAction::HideWindow);
+                tx.request_poll();
             }
             true
         }
         _ if ev.is_command('q') => {
-            tx.quit();
+            if window().is_some() {
+                s.save_window_bounds();
+                tx.quit();
+            } else {
+                s.queue_action(UiAction::Quit);
+                tx.request_poll();
+            }
             true
         }
         _ => false,
@@ -378,6 +702,7 @@ pub fn on_key(s: &mut State, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
 pub fn seed_demo(s: &mut State) {
     use crate::model::*;
     use crate::config::*;
+    s.demo_mode = true;
     s.cfg = Arc::new(AppConfig::builtin());
     s.cfg_error = None;
     s.notice = None;
@@ -461,4 +786,103 @@ pub fn seed_demo(s: &mut State) {
     ]), 75);
     let _ = Mode::Float;
     let _ = BackdropCfg::Acrylic;
+}
+
+/// Demo scene with the configuration modal open on the overview list.
+pub fn seed_config_overview(s: &mut State) {
+    seed_demo(s);
+    s.open_config(EditorTab::Overview);
+}
+
+/// Demo scene with the configuration modal open on the Stocks card item editor.
+pub fn seed_config_stocks(s: &mut State) {
+    seed_demo(s);
+    s.open_config(EditorTab::Card(CardKind::Stocks));
+}
+
+/// Demo scene with the configuration modal open on the FX card item editor.
+pub fn seed_config_fx(s: &mut State) {
+    seed_demo(s);
+    s.open_config(EditorTab::Card(CardKind::Fx));
+}
+
+const fn compute_state_schema_hash() -> u64 {
+    use std::mem::{align_of, offset_of, size_of};
+
+    use crate::config::BackdropCfg;
+    use crate::model::{
+        CardPayload, FundRow, Headline, ModelRow, ProviderQuota, QuotaBar, QuoteGroup, QuoteRow,
+        VersionRow,
+    };
+
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+
+    const fn fnv_u64(mut hash: u64, value: u64) -> u64 {
+        let bytes = value.to_le_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            hash ^= bytes[i] as u64;
+            hash = hash.wrapping_mul(FNV_PRIME);
+            i += 1;
+        }
+        hash
+    }
+
+    const fn mix_layout<T>(h: u64) -> u64 {
+        let h = fnv_u64(h, size_of::<T>() as u64);
+        fnv_u64(h, align_of::<T>() as u64)
+    }
+
+    let mut h = FNV_OFFSET;
+    h = fnv_u64(h, State::SCHEMA_EPOCH);
+
+    h = mix_layout::<State>(h);
+    h = mix_layout::<AppConfig>(h);
+    h = mix_layout::<ConfigEditor>(h);
+    h = mix_layout::<CardState>(h);
+    h = mix_layout::<UiAction>(h);
+    h = mix_layout::<CardKind>(h);
+    h = mix_layout::<EditorTab>(h);
+    h = mix_layout::<ModelSort>(h);
+    h = mix_layout::<Mode>(h);
+    h = mix_layout::<Anchor>(h);
+    h = mix_layout::<BackdropCfg>(h);
+    h = mix_layout::<Snapshot>(h);
+    h = mix_layout::<CardPayload>(h);
+    h = mix_layout::<QuoteGroup>(h);
+    h = mix_layout::<QuoteRow>(h);
+    h = mix_layout::<FundRow>(h);
+    h = mix_layout::<VersionRow>(h);
+    h = mix_layout::<Headline>(h);
+    h = mix_layout::<ModelRow>(h);
+    h = mix_layout::<ProviderQuota>(h);
+    h = mix_layout::<QuotaBar>(h);
+
+    // Hash every field offset of `State` (both public and private) so adding, removing,
+    // resizing, or reordering any field changes `State::SCHEMA_HASH` and requests restart.
+    h = fnv_u64(h, offset_of!(State, cfg) as u64);
+    h = fnv_u64(h, offset_of!(State, cfg_error) as u64);
+    h = fnv_u64(h, offset_of!(State, cfg_path) as u64);
+    h = fnv_u64(h, offset_of!(State, cards) as u64);
+    h = fnv_u64(h, offset_of!(State, editor) as u64);
+    h = fnv_u64(h, offset_of!(State, aa_sort) as u64);
+    h = fnv_u64(h, offset_of!(State, it_tab) as u64);
+    h = fnv_u64(h, offset_of!(State, now_ms) as u64);
+    h = fnv_u64(h, offset_of!(State, next_tick_at) as u64);
+    h = fnv_u64(h, offset_of!(State, notice) as u64);
+    h = fnv_u64(h, offset_of!(State, notice_until) as u64);
+    h = fnv_u64(h, offset_of!(State, focus) as u64);
+    h = fnv_u64(h, offset_of!(State, using_cache) as u64);
+    h = fnv_u64(h, offset_of!(State, desktop_pinned) as u64);
+    h = fnv_u64(h, offset_of!(State, click_through) as u64);
+    h = fnv_u64(h, offset_of!(State, demo_mode) as u64);
+    h = fnv_u64(h, offset_of!(State, last_dock_width) as u64);
+    h = fnv_u64(h, offset_of!(State, shell_queue) as u64);
+    h = fnv_u64(h, offset_of!(State, inbox) as u64);
+    h = fnv_u64(h, offset_of!(State, cmd_tx) as u64);
+    h = fnv_u64(h, offset_of!(State, cache_dir) as u64);
+    h = fnv_u64(h, offset_of!(State, started) as u64);
+
+    if h == 0 { 1 } else { h }
 }

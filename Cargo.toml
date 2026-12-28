@@ -1,17 +1,35 @@
+[workspace]
+members = [".", "crates/myriad-core"]
+default-members = [".", "crates/myriad-core"]
+
 [package]
-name = "deskpulse"
+name = "myriad"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "DeskPulse — a Rune desktop widget for markets, funds, FX, NPM, HN, AI research and coding-agent quotas"
+description = "万象 (Myriad) — a Rune desktop widget for markets, funds, FX, NPM, HN, AI research and coding-agent quotas"
 license = "MIT"
 
+[lib]
+name = "myriad_lib"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "myriad"
+path = "src/main.rs"
+
+[features]
+default = []
+hot = ["rune/hot", "myriad-core/hot"]
+
+[package.metadata.rune]
+hot = "cdylib"
+
+[profile.dev.package.myriad]
+opt-level = 0
+codegen-units = 64
+
 [dependencies]
-rune = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19" }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
-ureq = { version = "2.12", features = ["json", "gzip"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-toml = "0.8"
-encoding_rs = "0.8"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+myriad-core = { path = "crates/myriad-core" }
+rune = { git = "https://github.com/anomalyco/rune", rev = "d8d023646447a5d64c9ee0eac125885314c74e19", features = ["windows-system-material"] }

@@ -83,7 +83,7 @@ mod tests {
 
     #[test]
     fn picks_latest_dist_tag() {
-        let fixture = include_str!("../../tests/fixtures/npm_vite_dist_tags.json");
+        let fixture = include_str!("../../../../tests/fixtures/npm_vite_dist_tags.json");
         assert_eq!(parse_dist_tags(fixture).unwrap(), "6.0.1");
     }
 
