@@ -22,6 +22,14 @@ fn default_card_order() -> Vec<CardKind> {
     CardKind::ALL.to_vec()
 }
 
+fn deserialize_card_order<'de, D>(deserializer: D) -> Result<Vec<CardKind>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = Vec::<String>::deserialize(deserializer)?;
+    Ok(raw.iter().filter_map(|s| CardKind::from_id(s)).collect())
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
@@ -84,7 +92,7 @@ impl BackdropCfg {
     }
 }
 
-/// The nine monitored data-source categories, in display order.
+/// The eight monitored data-source categories, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CardKind {
@@ -96,11 +104,10 @@ pub enum CardKind {
     Hn,
     It,
     Aa,
-    Quota,
 }
 
 impl CardKind {
-    pub const ALL: [CardKind; 9] = [
+    pub const ALL: [CardKind; 8] = [
         CardKind::Stocks,
         CardKind::Gold,
         CardKind::Funds,
@@ -109,7 +116,6 @@ impl CardKind {
         CardKind::Hn,
         CardKind::It,
         CardKind::Aa,
-        CardKind::Quota,
     ];
 
     /// Stable id used in the UI, cache files and engine commands.
@@ -123,8 +129,15 @@ impl CardKind {
             CardKind::Hn => "hn",
             CardKind::It => "it",
             CardKind::Aa => "aa",
-            CardKind::Quota => "quota",
         }
+    }
+
+    /// Resolve a card kind from its stable id, returning `None` for unknown/removed cards.
+    pub fn from_id(id: &str) -> Option<Self> {
+        let trimmed = id.trim();
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.id().eq_ignore_ascii_case(trimmed))
     }
 
     /// Default human-readable title shown when custom title is blank.
@@ -138,7 +151,6 @@ impl CardKind {
             CardKind::Hn => "Hacker News",
             CardKind::It => "IT 前沿",
             CardKind::Aa => "模型榜 · AA",
-            CardKind::Quota => "配额用量",
         }
     }
 
@@ -148,7 +160,7 @@ impl CardKind {
         match self {
             CardKind::Stocks | CardKind::Funds | CardKind::Npm => 0,
             CardKind::Gold | CardKind::Fx | CardKind::Hn => 1,
-            CardKind::Quota | CardKind::It | CardKind::Aa => 2,
+            CardKind::It | CardKind::Aa => 2,
         }
     }
 }
@@ -174,7 +186,6 @@ pub struct AppConfig {
     pub hn: HnConfig,
     pub it: ItConfig,
     pub aa: AaConfig,
-    pub quota: QuotaConfig,
 }
 
 impl Default for AppConfig {
@@ -189,7 +200,6 @@ impl Default for AppConfig {
             hn: HnConfig::default(),
             it: ItConfig::default(),
             aa: AaConfig::default(),
-            quota: QuotaConfig::default(),
         }
     }
 }
@@ -215,7 +225,7 @@ pub struct UiConfig {
     pub cooldown_ms: u64,
     pub tick_ms: u64,
     pub hot_reload: bool,
-    #[serde(default = "default_card_order")]
+    #[serde(default = "default_card_order", deserialize_with = "deserialize_card_order")]
     pub card_order: Vec<CardKind>,
 }
 
@@ -223,7 +233,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             title: "万象".into(),
-            subtitle: "桌面行情 · 资讯 · 配额".into(),
+            subtitle: "桌面行情 · 资讯".into(),
             mode: Mode::Desktop,
             backdrop: BackdropCfg::None,
             anchor: Anchor::TopRight,
@@ -451,32 +461,6 @@ impl Default for AaConfig {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct QuotaConfig {
-    pub enabled: bool,
-    pub title: String,
-    pub interval_secs: u64,
-    pub providers: Vec<String>,
-    pub agy_cmd: String,
-    pub codex_cmd: String,
-    pub codex_cache_dir: Option<String>,
-}
-
-impl Default for QuotaConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            title: "配额用量".into(),
-            interval_secs: 240,
-            providers: vec!["agy".into(), "codex".into()],
-            agy_cmd: "agy usage --json".into(),
-            codex_cmd: "codex app-server".into(),
-            codex_cache_dir: None,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum ConfigError {
     Io(std::io::Error),
@@ -541,7 +525,7 @@ impl AppConfig {
         Ok(())
     }
 
-    /// Returns all nine cards in the user-configured display order (always deduplicated and complete).
+    /// Returns all eight cards in the user-configured display order (always deduplicated and complete).
     pub fn ordered_cards(&self) -> Vec<CardKind> {
         let mut out = Vec::with_capacity(CardKind::ALL.len());
         for kind in &self.ui.card_order {
@@ -580,7 +564,6 @@ impl AppConfig {
             &mut self.hn.interval_secs,
             &mut self.it.interval_secs,
             &mut self.aa.interval_secs,
-            &mut self.quota.interval_secs,
         ] {
             *interval = (*interval).max(5);
         }
@@ -618,13 +601,6 @@ impl AppConfig {
         if self.npm.packages.is_empty() {
             self.npm.packages = NpmConfig::default().packages;
         }
-        for p in &mut self.quota.providers {
-            *p = p.trim().to_ascii_lowercase();
-        }
-        self.quota.providers.retain(|s| !s.is_empty());
-        if self.quota.providers.is_empty() {
-            self.quota.providers = QuotaConfig::default().providers;
-        }
         if self.gold.sge_code.trim().is_empty() {
             self.gold.sge_code = GoldConfig::default().sge_code;
         } else {
@@ -636,12 +612,6 @@ impl AppConfig {
         self.aa.limit = self.aa.limit.clamp(1, 20);
         if !self.aa.show_intelligence && !self.aa.show_speed && !self.aa.show_price {
             self.aa.show_intelligence = true;
-        }
-        if self.quota.agy_cmd.trim().is_empty() {
-            self.quota.agy_cmd = QuotaConfig::default().agy_cmd;
-        }
-        if self.quota.codex_cmd.trim().is_empty() {
-            self.quota.codex_cmd = QuotaConfig::default().codex_cmd;
         }
     }
 
@@ -655,7 +625,6 @@ impl AppConfig {
             CardKind::Hn => (&self.hn.title, self.hn.enabled, self.hn.interval_secs),
             CardKind::It => (&self.it.title, self.it.enabled, self.it.interval_secs),
             CardKind::Aa => (&self.aa.title, self.aa.enabled, self.aa.interval_secs),
-            CardKind::Quota => (&self.quota.title, self.quota.enabled, self.quota.interval_secs),
         };
         CardMeta {
             kind,
@@ -695,7 +664,7 @@ mod tests {
         assert!(cfg.ui.skip_taskbar);
         assert!(!cfg.ui.click_through);
         assert!(cfg.ui.remember_position);
-        assert_eq!(cfg.cards().len(), 9);
+        assert_eq!(cfg.cards().len(), 8);
         assert!(cfg.cards().iter().all(|c| c.enabled));
         assert_eq!(cfg.stocks.symbols, ["sh600519", "hk00700", "usAAPL", "sh000001"]);
         assert_eq!(cfg.funds.watch[0].code, "161725");
@@ -748,7 +717,7 @@ mod tests {
     #[test]
     fn config_saves_and_round_trips_custom_order_and_item_flags() {
         let mut cfg = AppConfig::builtin();
-        cfg.ui.card_order = vec![CardKind::Quota, CardKind::Stocks, CardKind::Quota];
+        cfg.ui.card_order = vec![CardKind::Aa, CardKind::Stocks, CardKind::Aa];
         cfg.stocks.enabled = false;
         cfg.stocks.symbols = vec!["usNVDA".into(), "hk00700".into()];
         cfg.gold.show_xau = false;
@@ -759,8 +728,8 @@ mod tests {
         cfg.aa.show_price = false;
         cfg.normalize();
 
-        assert_eq!(cfg.ui.card_order.len(), 9);
-        assert_eq!(cfg.ui.card_order[0], CardKind::Quota);
+        assert_eq!(cfg.ui.card_order.len(), 8);
+        assert_eq!(cfg.ui.card_order[0], CardKind::Aa);
         assert_eq!(cfg.ui.card_order[1], CardKind::Stocks);
 
         let dir = std::env::temp_dir().join(format!("myriad-cfg-test-{}", std::process::id()));
@@ -769,5 +738,27 @@ mod tests {
         let loaded = AppConfig::load(&path).expect("reload sources.toml");
         assert_eq!(loaded, cfg);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn card_order_ignores_unknown_removed_cards_and_extra_sections() {
+        let cfg = AppConfig::parse(
+            r#"
+            [ui]
+            card_order = ["npm", "quota", "stocks", "removed_widget", "npm"]
+
+            [stocks]
+            symbols = ["hk00700", "hkHSTECH"]
+
+            [quota]
+            enabled = true
+            providers = ["agy", "codex"]
+            "#,
+        )
+        .expect("removed card ids in card_order must not fail config parsing");
+        assert_eq!(cfg.ui.card_order.len(), CardKind::ALL.len());
+        assert_eq!(cfg.ui.card_order[0], CardKind::Npm);
+        assert_eq!(cfg.ui.card_order[1], CardKind::Stocks);
+        assert_eq!(cfg.stocks.symbols, ["hk00700", "hkHSTECH"]);
     }
 }

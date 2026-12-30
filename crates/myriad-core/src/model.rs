@@ -205,32 +205,6 @@ impl ModelSort {
     }
 }
 
-// ───────────────────────────── Quotas ──────────────────────────────────
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct ProviderQuota {
-    /// `AGY` or `Codex`.
-    pub provider: String,
-    #[serde(default)]
-    pub plan: Option<String>,
-    #[serde(default)]
-    pub bars: Vec<QuotaBar>,
-    #[serde(default)]
-    pub note: Option<String>,
-    /// False when this provider could not be read; `note` then carries the reason.
-    pub ok: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-pub struct QuotaBar {
-    /// e.g. `5 小时额度`, `每周额度`.
-    pub label: String,
-    /// Used percentage in `0..=100`.
-    pub used_pct: f32,
-    /// Right-hand detail, e.g. `已用 42% · 17:00 重置`.
-    pub detail: String,
-}
-
 // ───────────────────────────── Payload / snapshot ──────────────────────
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -241,7 +215,6 @@ pub enum CardPayload {
     Versions(Vec<VersionRow>),
     Headlines(NewsBoard),
     Models(ModelBoard),
-    Quotas(Vec<ProviderQuota>),
 }
 
 /// One card's latest known state. Errors never discard good data: when a refresh

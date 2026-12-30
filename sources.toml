@@ -5,7 +5,7 @@
 
 [ui]
 title = "万象"
-subtitle = "桌面行情 · 资讯 · 配额"
+subtitle = "桌面行情 · 资讯"
 # desktop — headless, non-draggable, pinned to the right edge behind all apps,
 #           height locked to screen work area (top to taskbar), width auto-fits cards,
 #           transparent background with per-card Win11 Liquid Glass material
@@ -106,16 +106,3 @@ cache_ttl_secs = 21600
 api_key_env = "ARTIFICIAL_ANALYSIS_API_KEY"
 base_url = "https://artificialanalysis.ai/api/v2/language/models/free"
 limit = 6
-
-# ─────────────────────────────── 9. AGY / Codex quota ────────────────────
-[quota]
-enabled = true
-title = "配额用量"
-interval_secs = 240
-providers = ["agy", "codex"]
-# AGY: runs this command and parses its stdout as JSON.
-agy_cmd = "agy usage --json"
-# Codex: JSON-RPC over stdio (`account/rateLimits/read`), with a local session
-# cache fallback under ~/.codex/sessions when the CLI is unavailable.
-codex_cmd = "codex app-server"
-# codex_cache_dir = "C:/Users/you/.codex/sessions"

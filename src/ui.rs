@@ -1,4 +1,4 @@
-//! 万象 (Myriad) view: a Liquid Glass desktop widget of nine compact cards,
+//! 万象 (Myriad) view: a Liquid Glass desktop widget of eight compact cards,
 //! with per-card refresh buttons, freshness labels and error strips.
 
 use rune::tok;
@@ -10,8 +10,7 @@ use rune::{
 use crate::config::{AaConfig, BackdropCfg, CardKind, Mode};
 use crate::editor::EditorTab;
 use crate::model::{
-    CardPayload, FundRow, Headline, ModelRow, ModelSort, ProviderQuota, QuoteGroup, QuoteRow,
-    age_label,
+    CardPayload, FundRow, Headline, ModelRow, ModelSort, QuoteGroup, QuoteRow, age_label,
 };
 use crate::state::{State, UiAction, card_visible};
 use crate::ui_config;
@@ -483,7 +482,7 @@ fn board(
             .items_center()
             .child(text("当前没有启用任何卡片").font(f(14.0, 680.0)).color(pal.text))
             .child(
-                text("点击下方按钮自定义需要展示的行情、资讯或配额卡片")
+                text("点击下方按钮自定义需要展示的行情或资讯卡片")
                     .font(f(11.5, 480.0))
                     .color(pal.sub),
             )
@@ -738,11 +737,6 @@ fn card_view(s: &State, kind: CardKind, pal: &Pal, dark: bool, floating_cards: b
                 body.extend(aa_body(&b.rows, sort, &s.cfg.aa, pal));
             }
         }
-        CardKind::Quota => {
-            if let Some(CardPayload::Quotas(providers)) = payload {
-                body.extend(quota_body(providers, pal, dark));
-            }
-        }
     }
 
     // Status strips.
@@ -784,7 +778,6 @@ fn card_view(s: &State, kind: CardKind, pal: &Pal, dark: bool, floating_cards: b
 fn empty_hint(kind: CardKind, pal: &Pal) -> El {
     let hint = match kind {
         CardKind::Aa => "在环境变量 ARTIFICIAL_ANALYSIS_API_KEY 或 sources.toml [aa].api_key 中配置 Key 后即可拉取排行榜（结果本地缓存 6 小时）。",
-        CardKind::Quota => "未读到本机 CLI 额度：请确认已安装 AGY / Codex CLI 并处于登录状态。",
         CardKind::Npm => "填写 [npm].packages 后刷新。",
         CardKind::Hn => "等待 Hacker News 首页数据。",
         CardKind::It => "等待 Hugging Face / Lobste.rs 列表。",
@@ -1295,55 +1288,6 @@ fn aa_body(rows: &[ModelRow], sort: ModelSort, cfg: &AaConfig, pal: &Pal) -> Vec
         .collect()
 }
 
-// ───────────────────────────── quotas ──────────────────────────────────
-
-fn quota_body(providers: &[ProviderQuota], pal: &Pal, _dark: bool) -> Vec<El> {
-    let mut out = Vec::new();
-    for (pi, p) in providers.iter().enumerate() {
-        let mut head = row().w_full().gap(7.0).center_y();
-        head = head
-            .child(lbl(p.provider.clone(), f(13.0, 680.0), if p.ok { pal.text } else { pal.faint }, pal))
-            .child(el().grow(1.0));
-        if let Some(plan) = &p.plan {
-            head = head.child(chip(plan, pal.accent, pal.accent_soft, 9.5));
-        }
-        if !p.ok {
-            head = head.child(chip("不可用", pal.warn, pal.warn.alpha(0.16), 9.5));
-        }
-        let mut block = col().key(format!("quota/{pi}")).w_full().gap(7.0).child(head);
-        for (bi, bar) in p.bars.iter().enumerate() {
-            let frac = (bar.used_pct / 100.0).clamp(0.0, 1.0);
-            let fill = if bar.used_pct >= 85.0 {
-                pal.up
-            } else if bar.used_pct >= 60.0 {
-                pal.warn
-            } else {
-                pal.down
-            };
-            let top = row().w_full().gap(8.0).center_y()
-                .child(lbl(bar.label.clone(), f(11.0, 560.0), pal.sub, pal).truncate())
-                .child(el().grow(1.0))
-                .child(lbl(bar.detail.clone(), tnum(10.0, 520.0), pal.faint, pal));
-            let track = el()
-                .w_full()
-                .h(6.0)
-                .radius(3.0)
-                .fill(pal.track)
-                .child(el().key(format!("quota/{pi}/{bi}")).h(6.0).radius(3.0).fill(fill).w_frac(frac.max(0.012)));
-            block = block.child(col().w_full().gap(4.0).child(top).child(track));
-        }
-        if let Some(note) = &p.note {
-            let color = if p.ok { pal.faint } else { pal.warn };
-            block = block.child(lbl(note.clone(), f(10.0, 470.0), color, pal).max_lines(3));
-        }
-        out.push(block);
-        if pi + 1 < providers.len() {
-            out.push(el().w_full().h(1.0).fill(pal.sep));
-        }
-    }
-    out
-}
-
 // ───────────────────────────── tests ───────────────────────────────────
 
 #[cfg(test)]
@@ -1537,7 +1481,6 @@ mod tests {
         cfg.hn.enabled = false;
         cfg.it.enabled = false;
         cfg.aa.enabled = false;
-        cfg.quota.enabled = false;
         state.cfg = std::sync::Arc::new(cfg);
         let mut rt = Runtime::new(state, view, (680.0, 720.0), env);
         rt.frame(0.0);

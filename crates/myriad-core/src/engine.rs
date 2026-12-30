@@ -1,6 +1,6 @@
 //! Background data engine.
 //!
-//! One Tokio runtime owns nine independent card loops. Each loop sleeps on its
+//! One Tokio runtime owns eight independent card loops. Each loop sleeps on its
 //! own interval, wakes early for a manual refresh, keeps the previous payload
 //! when a fetch fails, and persists snapshots so the next launch paints instantly.
 //! The UI thread only ever sees [`UiEvent`]s delivered over a channel.
@@ -32,25 +32,43 @@ pub enum EngineCmd {
     ApplyConfig(Arc<AppConfig>),
 }
 
-/// Resolve where `sources.toml` lives: `MYRIAD_CONFIG`, then the working
-/// directory, then next to the executable.
+/// Fixed per-user configuration directory (independent of current working
+/// directory or executable location).
+pub fn config_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(dir) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("Myriad");
+        }
+        if let Some(dir) = std::env::var_os("APPDATA").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("Myriad");
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(dir).join("myriad");
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            return PathBuf::from(home).join(".config").join("myriad");
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        return dir.to_path_buf();
+    }
+    std::env::current_dir().unwrap_or_default()
+}
+
+/// Resolve where `sources.toml` lives: `MYRIAD_CONFIG` if set, otherwise the
+/// fixed per-user configuration directory (`%LOCALAPPDATA%\Myriad\sources.toml`
+/// on Windows).
 pub fn config_path() -> PathBuf {
     if let Some(p) = std::env::var_os("MYRIAD_CONFIG").filter(|v| !v.is_empty()) {
         return PathBuf::from(p);
     }
-    let cwd = std::env::current_dir().unwrap_or_default().join("sources.toml");
-    if cwd.is_file() {
-        return cwd;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let p = dir.join("sources.toml");
-            if p.is_file() || !cwd.exists() {
-                return p;
-            }
-        }
-    }
-    cwd
+    config_dir().join("sources.toml")
 }
 
 /// Local snapshot cache folder (never inside the source tree when installed).
@@ -121,14 +139,6 @@ fn fingerprint(kind: CardKind, cfg: &AppConfig) -> String {
             &cfg.aa.api_key_env,
             &cfg.aa.api_key,
             &cfg.aa.base_url,
-        )),
-        CardKind::Quota => serde_json::to_value((
-            &cfg.quota.enabled,
-            &cfg.quota.interval_secs,
-            &cfg.quota.providers,
-            &cfg.quota.agy_cmd,
-            &cfg.quota.codex_cmd,
-            &cfg.quota.codex_cache_dir,
         )),
     };
     value.map(|v| v.to_string()).unwrap_or_default()
@@ -397,6 +407,21 @@ async fn run(
                 }
             }
             _ = std::future::pending::<()>(), if !watch => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_config_path_lives_under_user_dir() {
+        let dir = config_dir();
+        assert_eq!(dir.join("sources.toml"), config_dir().join("sources.toml"));
+        #[cfg(windows)]
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+            assert_eq!(dir, PathBuf::from(local).join("Myriad"));
         }
     }
 }

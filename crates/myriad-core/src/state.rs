@@ -774,16 +774,6 @@ pub fn seed_demo(s: &mut State) {
         m("DeepSeek V3", "DeepSeek", 61.2, 88.0, 0.55),
         m("Qwen Max", "Alibaba", 60.4, 102.0, 0.80),
     ], note: Some("6 个模型 · 本地排序 · 缓存 6 小时".into()) }), 900);
-    put(CardKind::Quota, CardPayload::Quotas(vec![
-        ProviderQuota { provider: "AGY".into(), plan: Some("Pro".into()), bars: vec![
-            QuotaBar { label: "5 小时额度".into(), used_pct: 42.0, detail: "已用 42% · 17:00 重置".into() },
-            QuotaBar { label: "每周额度".into(), used_pct: 18.5, detail: "已用 19% · 12-22 00:00 重置".into() },
-        ], note: None, ok: true },
-        ProviderQuota { provider: "Codex".into(), plan: Some("plus".into()), bars: vec![
-            QuotaBar { label: "5 小时额度".into(), used_pct: 23.0, detail: "已用 23% · 17:00 重置".into() },
-            QuotaBar { label: "每周额度".into(), used_pct: 41.0, detail: "已用 41% · 12-22 00:00 重置".into() },
-        ], note: Some("Credits 余额 12.50".into()), ok: true },
-    ]), 75);
     let _ = Mode::Float;
     let _ = BackdropCfg::Acrylic;
 }
@@ -811,8 +801,7 @@ const fn compute_state_schema_hash() -> u64 {
 
     use crate::config::BackdropCfg;
     use crate::model::{
-        CardPayload, FundRow, Headline, ModelRow, ProviderQuota, QuotaBar, QuoteGroup, QuoteRow,
-        VersionRow,
+        CardPayload, FundRow, Headline, ModelRow, QuoteGroup, QuoteRow, VersionRow,
     };
 
     const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
@@ -856,8 +845,6 @@ const fn compute_state_schema_hash() -> u64 {
     h = mix_layout::<VersionRow>(h);
     h = mix_layout::<Headline>(h);
     h = mix_layout::<ModelRow>(h);
-    h = mix_layout::<ProviderQuota>(h);
-    h = mix_layout::<QuotaBar>(h);
 
     // Hash every field offset of `State` (both public and private) so adding, removing,
     // resizing, or reordering any field changes `State::SCHEMA_HASH` and requests restart.

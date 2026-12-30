@@ -1,7 +1,7 @@
 # 万象 · Myriad
 
 基于 [Rune](https://github.com/anomalyco/rune)（原生 GPU 渲染的 Rust UI 框架）的 Windows 桌面小组件：
-九类信息卡片集中在一个可常驻、可托盘、可全局热键呼出的玻璃面板里，完全替代吃内存的 WebView 小组件。
+八类信息卡片集中在一个可常驻、可托盘、可全局热键呼出的玻璃面板里，完全替代吃内存的 WebView 小组件。
 
 ![dark](docs/preview-dark.png)
 
@@ -21,7 +21,6 @@
 | Hacker News | Algolia HN API（一次请求拿全量） | 10 min | 标题 / 分数 / 评论 / 时间，点击开浏览器 |
 | IT 前沿 | Hugging Face Daily Papers + Lobste.rs，双 Tab 切换 | 30 min | 按赞数排序 |
 | AA 模型榜 | Artificial Analysis v2 免费接口（`x-api-key`） | 6 h + 本地缓存 | 智能 / 速度 / 价格三种本地排序即时切换 |
-| 配额用量 | 本地 `agy usage --json`；Codex `app-server` JSON-RPC（`account/rateLimits/read`），回退 `~/.codex/sessions` 缓存 | 4 min | 进度条 + 已用百分比 + 重置时间 |
 
 每张卡片都有：
 
@@ -40,8 +39,7 @@
   - 汇率：切换基准货币与勾选/添加目标货币对；
   - NPM 版本：增删改序监控包名；
   - Hacker News / IT 前沿：调节展示条数，IT 前沿支持分别开关 HF 论文与 Lobsters；
-  - 模型榜 · AA：设置展示个数、默认排序、显示/隐藏「智能 / 速度 / 价格」指标列，并可直接在面板内填写 API Key；
-  - 配额用量：开关/排序 AGY 与 Codex 提供方，修改 CLI 命令与缓存路径。
+  - 模型榜 · AA：设置展示个数、默认排序、显示/隐藏「智能 / 速度 / 价格」指标列，并可直接在面板内填写 API Key。
 - 保存（或 `Ctrl+S`）后自动写回 `sources.toml` 并立即热重载受影响的卡片。
 
 顶栏的 **↻ 全部刷新**（或按 `R`）会刷新所有已启用卡片。
@@ -68,8 +66,7 @@ target\release\myriad.exe
 > - 修改 `crates/myriad-core` 中的 `State` 字段结构时，`State::SCHEMA_HASH` 会触发 `RESTART_REQUIRED`，由 `rune dev` 自动干净重启，避免跨 DLL 内存布局错位。
 > - 如果尚未安装 `rune` CLI，可从本地 Cargo checkout 安装匹配版本：`cargo install --path "<rune-checkout>/crates/rune-cli" --locked`。
 
-首次启动时会在当前目录（或可执行文件旁）生成 `sources.toml`。程序默认使用当前目录的
-`sources.toml`，也可用环境变量 `MYRIAD_CONFIG` 指定路径；快照缓存写入
+首次启动时会在固定用户目录生成 `sources.toml`（Windows 默认为 `%LOCALAPPDATA%\Myriad\sources.toml`，不受当前工作目录或可执行文件位置影响），也可用环境变量 `MYRIAD_CONFIG` 指定路径；快照缓存写入
 `%LOCALAPPDATA%\Myriad\cache\`。
 
 ### 无头验证（不需要显示器）
@@ -127,12 +124,8 @@ cache_ttl_secs = 21600
 | 变量 | 用途 |
 | --- | --- |
 | `ARTIFICIAL_ANALYSIS_API_KEY` | AA 模型榜免费 API Key（[注册获取](https://artificialanalysis.ai/)）；未配置时卡片显示引导提示，其余卡片不受影响 |
-| `MYRIAD_CONFIG` | 指定 `sources.toml` 路径 |
-| `LOCALAPPDATA` | 缓存目录基路径（默认 `%LOCALAPPDATA%\Myriad\cache`） |
-
-配额卡片直接复用本机登录态：`agy usage --json` 需要 AGY CLI 已登录；Codex 优先调用
-`codex app-server`（JSON-RPC `initialize` → `account/rateLimits/read`），失败时回退扫描
-`~/.codex/sessions/**/*.jsonl` 里最新的 `rate_limits` 记录。命令路径可在 `[quota]` 中修改。
+| `MYRIAD_CONFIG` | 指定 `sources.toml` 路径（覆盖默认 `%LOCALAPPDATA%\Myriad\sources.toml`） |
+| `LOCALAPPDATA` | 用户配置与缓存目录基路径（默认 `%LOCALAPPDATA%\Myriad\`） |
 
 ## 架构
 
@@ -142,7 +135,7 @@ sources.toml ──(1s mtime 轮询 / 手动)──► engine（独立线程 + T
                                           │  AA 卡片遵守 cache_ttl，不触碰 24h 配额
                                           ▼  UiEvent::{CardLoading, CardUpdated, Config}
 UI 线程（Rune / winit 事件循环）  ◄── 无锁 inbox + Waker ──  poll() 排空事件 → 重新 view()
-   ├─ ui.rs      九张卡片、三列布局、排序/切换 Tab、错误条、玻璃配色
+   ├─ ui.rs      八张卡片、三列布局、排序/切换 Tab、错误条、玻璃配色
    ├─ state.rs   卡片快照、冷却、热键、窗口显隐、托盘动作
    └─ main.rs    窗口材质 / 托盘 / 全局热键 / 无头 CLI
 ```
@@ -167,8 +160,8 @@ cargo test
 cargo test --features hot
 ```
 
-测试覆盖：九类数据源的解析（真实格式夹具：GBK 行情、JSONP、新浪外盘/金交所、
-AA 嵌套/别名结构、AGY 多种 JSON 形状、Codex app-server 与 JSONL 缓存）、配置解析与归一化、
+测试覆盖：八类数据源的解析（真实格式夹具：GBK 行情、JSONP、新浪外盘/金交所、
+AA 嵌套/别名结构）、配置解析与归一化、
 应用内编辑器校验/增删改序、版本对比、AA 三键排序、UI 控件查找与点击、刷新冷却、排序切换，
 以及真实 `myriad_lib.dll` 的 `HotAbiDescriptor` / `STATE_SCHEMA_HASH` 校验、跨 DLL 点击/输入/`Ctrl+S` 与多代热重载。
 
@@ -197,7 +190,7 @@ crates/myriad-core/src/
   config.rs      sources.toml 数据结构与归一化
   model.rs       CardPayload / Snapshot / UiEvent
   util.rs        数字与涨跌幅格式化
-  sources/       九类采集器（stocks/gold/funds/fx/npm/news/aa/quota + http）
+  sources/       八类采集器（stocks/gold/funds/fx/npm/news/aa + http）
 sources.toml     默认配置（热重载）
 tests/
   cdylib_hot_reload.rs  真实 cdylib DLL 加载、交互与热重载集成测试

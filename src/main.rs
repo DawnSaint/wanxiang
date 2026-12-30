@@ -1,5 +1,5 @@
 //! 万象 (Myriad) — a compact Rune desktop widget for markets, funds, FX, NPM, HN,
-//! AI research, the Artificial Analysis leaderboard and local coding-agent quotas.
+//! AI research and the Artificial Analysis leaderboard.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
@@ -193,7 +193,7 @@ fn tray_menu(pinned: bool, click_through: bool, is_desktop: bool) -> Vec<TrayIte
 
 fn spawn_tray(pinned: bool, click_through: bool, is_desktop: bool) -> Option<Arc<Tray>> {
     let spec = TraySpec::new("myriad", "万象", tray_icon())
-        .tooltip("万象 (Myriad) · 桌面行情与配额")
+        .tooltip("万象 (Myriad) · 桌面行情与资讯")
         .menu(tray_menu(pinned, click_through, is_desktop));
     match Tray::new(spec, move |event| match event {
         rune::TrayEvent::Activate { .. } => state::show_window(true),

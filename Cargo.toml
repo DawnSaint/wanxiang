@@ -7,7 +7,7 @@ name = "myriad"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "万象 (Myriad) — a Rune desktop widget for markets, funds, FX, NPM, HN, AI research and coding-agent quotas"
+description = "万象 (Myriad) — a Rune desktop widget for markets, funds, FX, NPM, HN, AI research and the Artificial Analysis leaderboard"
 license = "MIT"
 
 [lib]

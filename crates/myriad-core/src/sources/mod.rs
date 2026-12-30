@@ -1,5 +1,5 @@
 //! Data source layer: one uniform [`Source`] trait over REST JSON, JSONP, GBK
-//! quote feeds, RSS-like lists and local CLI commands.
+//! quote feeds and RSS-like lists.
 
 pub mod aa;
 pub mod funds;
@@ -8,11 +8,10 @@ pub mod gold;
 pub mod http;
 pub mod news;
 pub mod npm;
-pub mod quota;
 pub mod stocks;
 
 use crate::config::{
-    AaConfig, AppConfig, CardKind, FundsConfig, FxConfig, GoldConfig, HnConfig, ItConfig, NpmConfig, QuotaConfig,
+    AaConfig, AppConfig, CardKind, FundsConfig, FxConfig, GoldConfig, HnConfig, ItConfig, NpmConfig,
     StocksConfig,
 };
 use crate::model::CardPayload;
@@ -46,9 +45,8 @@ pub fn build(kind: CardKind, cfg: &AppConfig, http: std::sync::Arc<http::HttpCli
         CardKind::Hn => Box::new(news::HnSource::new(&cfg.hn, http)),
         CardKind::It => Box::new(news::ItSource::new(&cfg.it, http)),
         CardKind::Aa => Box::new(aa::AaSource::new(&cfg.aa, http)),
-        CardKind::Quota => Box::new(quota::QuotaSource::new(&cfg.quota)),
     }
 }
 
 #[allow(dead_code)]
-fn _assert_config_types(_: (&StocksConfig, &GoldConfig, &FundsConfig, &FxConfig, &NpmConfig, &HnConfig, &ItConfig, &AaConfig, &QuotaConfig)) {}
+fn _assert_config_types(_: (&StocksConfig, &GoldConfig, &FundsConfig, &FxConfig, &NpmConfig, &HnConfig, &ItConfig, &AaConfig)) {}

@@ -28,7 +28,9 @@ impl StocksSource {
 
 impl Source for StocksSource {
     fn fetch(&self) -> Result<CardPayload, SourceError> {
-        let symbols: Vec<&str> = self.cfg.symbols.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let normalized: Vec<String> =
+            self.cfg.symbols.iter().map(|s| s.trim()).filter(|s| !s.is_empty()).map(normalize_symbol).collect();
+        let symbols: Vec<&str> = normalized.iter().map(String::as_str).collect();
         if symbols.is_empty() {
             return Err(SourceError("未配置股票代码".into()));
         }
@@ -54,6 +56,57 @@ impl Source for StocksSource {
     }
 }
 
+/// Well-known HK index codes that Tencent serves under the `hk` prefix.
+const HK_INDICES: &[&str] = &["HSI", "HSTECH", "HSCEI", "HSCCI", "HSMBI", "HSMOGI", "HSMPI"];
+
+fn has_market_prefix(lower: &str) -> bool {
+    ["sh", "sz", "bj", "hk", "us"].iter().any(|p| {
+        lower.strip_prefix(p).is_some_and(|rest| !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '.'))
+    }) && !HK_INDICES.iter().any(|i| i.eq_ignore_ascii_case(lower))
+}
+
+/// Turn user input into a Tencent quote code, guessing the market when the
+/// prefix is omitted: `HSTECH` → `hkHSTECH`, `00700`/`700` → `hk00700`,
+/// `600519` → `sh600519`, `300750` → `sz300750`, `NVDA` → `usNVDA`.
+pub fn normalize_symbol(raw: &str) -> String {
+    let s = raw.trim();
+    let lower = s.to_ascii_lowercase();
+    if lower.is_empty() {
+        return String::new();
+    }
+    if HK_INDICES.iter().any(|i| i.eq_ignore_ascii_case(s)) {
+        return format!("hk{}", s.to_ascii_uppercase());
+    }
+    if has_market_prefix(&lower) {
+        // Canonicalise: lower-case prefix, upper-case letters for hk/us tickers.
+        let (prefix, rest) = lower.split_at(2);
+        return match prefix {
+            "hk" | "us" => format!("{prefix}{}", rest.to_ascii_uppercase()),
+            _ => lower,
+        };
+    }
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        return match s.len() {
+            6 => {
+                let market = if s.starts_with("92") || s.starts_with('4') || s.starts_with('8') {
+                    "bj"
+                } else if s.starts_with('5') || s.starts_with('6') || s.starts_with('9') {
+                    "sh"
+                } else {
+                    "sz"
+                };
+                format!("{market}{s}")
+            }
+            1..=5 => format!("hk{s:0>5}"),
+            _ => s.to_owned(),
+        };
+    }
+    if s.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') {
+        return format!("us{}", s.to_ascii_uppercase());
+    }
+    s.to_owned()
+}
+
 /// Strip the market prefix from a Tencent code (`sh600519` → `600519`).
 fn symbol_code(code: &str) -> String {
     let c = code.trim().to_ascii_lowercase();
@@ -66,7 +119,7 @@ fn market_tag(code: &str) -> &'static str {
     if c.starts_with("us") {
         "美股"
     } else if c.starts_with("hk") {
-        "港股"
+        if c[2..].starts_with(|ch: char| ch.is_ascii_alphabetic()) { "指数" } else { "港股" }
     } else if c.starts_with("sh") || c.starts_with("sz") || c.starts_with("bj") {
         let digits = &c[2..];
         if (c.starts_with("sh") && digits.starts_with("000"))
@@ -202,6 +255,22 @@ mod tests {
         let text = rows[0].change_text.as_deref().unwrap();
         assert!(text.starts_with("+0.30 +2.52%"), "{text}");
         assert_eq!(rows[0].tag.as_deref(), Some("深A"));
+    }
+
+    #[test]
+    fn normalizes_bare_codes() {
+        assert_eq!(normalize_symbol("HSTECH"), "hkHSTECH");
+        assert_eq!(normalize_symbol("hstech"), "hkHSTECH");
+        assert_eq!(normalize_symbol("hkHSTECH"), "hkHSTECH");
+        assert_eq!(normalize_symbol("HSI"), "hkHSI");
+        assert_eq!(normalize_symbol("700"), "hk00700");
+        assert_eq!(normalize_symbol("600519"), "sh600519");
+        assert_eq!(normalize_symbol("300750"), "sz300750");
+        assert_eq!(normalize_symbol("NVDA"), "usNVDA");
+        assert_eq!(normalize_symbol("usnvda"), "usNVDA");
+        assert_eq!(normalize_symbol("sh000001"), "sh000001");
+        assert_eq!(market_tag("hkHSTECH"), "指数");
+        assert_eq!(market_tag("hk00700"), "港股");
     }
 
     #[test]

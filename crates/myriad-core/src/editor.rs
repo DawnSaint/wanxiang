@@ -98,9 +98,6 @@ pub struct ConfigEditor {
     pub npm_add_input: TextEdit,
     pub aa_key_input: TextEdit,
     pub aa_key_revealed: bool,
-    pub quota_agy_cmd_input: TextEdit,
-    pub quota_codex_cmd_input: TextEdit,
-    pub quota_codex_dir_input: TextEdit,
 }
 
 impl Default for ConfigEditor {
@@ -131,9 +128,6 @@ impl ConfigEditor {
             npm_add_input: TextEdit::default(),
             aa_key_input: TextEdit::default(),
             aa_key_revealed: false,
-            quota_agy_cmd_input: TextEdit::default(),
-            quota_codex_cmd_input: TextEdit::default(),
-            quota_codex_dir_input: TextEdit::default(),
         }
     }
 
@@ -208,12 +202,6 @@ impl ConfigEditor {
             }
             CardKind::Aa => {
                 self.aa_key_input.replace_text(self.draft.aa.api_key.clone());
-            }
-            CardKind::Quota => {
-                self.quota_agy_cmd_input.replace_text(self.draft.quota.agy_cmd.clone());
-                self.quota_codex_cmd_input.replace_text(self.draft.quota.codex_cmd.clone());
-                self.quota_codex_dir_input
-                    .replace_text(self.draft.quota.codex_cache_dir.clone().unwrap_or_default());
             }
             _ => {}
         }
@@ -308,22 +296,6 @@ impl ConfigEditor {
                 }
                 self.draft.aa.api_key = self.aa_key_input.text.trim().to_owned();
             }
-            CardKind::Quota => {
-                self.draft.quota.title = effective_title;
-                if let Some(iv) = parsed_interval {
-                    self.draft.quota.interval_secs = iv;
-                }
-                let agy = self.quota_agy_cmd_input.text.trim();
-                if !agy.is_empty() {
-                    self.draft.quota.agy_cmd = agy.to_owned();
-                }
-                let codex = self.quota_codex_cmd_input.text.trim();
-                if !codex.is_empty() {
-                    self.draft.quota.codex_cmd = codex.to_owned();
-                }
-                let dir = self.quota_codex_dir_input.text.trim();
-                self.draft.quota.codex_cache_dir = (!dir.is_empty()).then(|| dir.to_owned());
-            }
         }
     }
 
@@ -344,7 +316,6 @@ impl ConfigEditor {
             CardKind::Hn => self.draft.hn.enabled = enabled,
             CardKind::It => self.draft.it.enabled = enabled,
             CardKind::Aa => self.draft.aa.enabled = enabled,
-            CardKind::Quota => self.draft.quota.enabled = enabled,
         }
     }
 
@@ -376,7 +347,7 @@ impl ConfigEditor {
                 ),
                 BoardPreset::Tech => matches!(
                     kind,
-                    CardKind::Npm | CardKind::Hn | CardKind::It | CardKind::Aa | CardKind::Quota
+                    CardKind::Npm | CardKind::Hn | CardKind::It | CardKind::Aa
                 ),
             };
             self.set_card_enabled(kind, on);
@@ -394,7 +365,6 @@ impl ConfigEditor {
             CardKind::Hn => self.draft.hn.interval_secs = secs,
             CardKind::It => self.draft.it.interval_secs = secs,
             CardKind::Aa => self.draft.aa.interval_secs = secs,
-            CardKind::Quota => self.draft.quota.interval_secs = secs,
         }
         if self.tab == EditorTab::Card(kind) {
             self.interval_input.replace_text(secs.to_string());
@@ -409,10 +379,10 @@ impl ConfigEditor {
             .split(|c: char| c == ',' || c == '，' || c == ';' || c.is_whitespace())
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned)
+            .map(crate::sources::stocks::normalize_symbol)
             .collect();
         if tokens.is_empty() {
-            self.error = Some("请输入股票代码，如 sh600519、hk00700、usNVDA".into());
+            self.error = Some("请输入股票代码，如 sh600519、hk00700、usNVDA、HSTECH".into());
             return;
         }
         let mut added = 0usize;
@@ -698,7 +668,7 @@ impl ConfigEditor {
         swap_item(&mut self.draft.npm.packages, idx, delta);
     }
 
-    // ───────────────────────────── HN / IT / AA / Quota ─────────────────────────────
+    // ───────────────────────────── HN / IT / AA ─────────────────────────────
 
     pub fn set_hn_limit(&mut self, limit: usize) {
         self.error = None;
@@ -764,31 +734,6 @@ impl ConfigEditor {
         }
     }
 
-    pub fn toggle_quota_provider(&mut self, provider: &str) {
-        let key = provider.to_ascii_lowercase();
-        if let Some(pos) = self
-            .draft
-            .quota
-            .providers
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(&key))
-        {
-            if self.draft.quota.providers.len() <= 1 {
-                self.error = Some("至少保留 1 个配额提供方，若不展示请关闭卡片开关".into());
-                return;
-            }
-            self.error = None;
-            self.draft.quota.providers.remove(pos);
-        } else {
-            self.error = None;
-            self.draft.quota.providers.push(key);
-        }
-    }
-
-    pub fn move_quota_provider(&mut self, idx: usize, delta: isize) {
-        swap_item(&mut self.draft.quota.providers, idx, delta);
-    }
-
     /// Validate current draft and return a normalized `AppConfig` ready to persist.
     pub fn validate_and_finalize(&mut self) -> Result<AppConfig, String> {
         if let EditorTab::Card(_) = self.tab {
@@ -836,9 +781,6 @@ impl ConfigEditor {
             && !self.draft.aa.show_price
         {
             return self.fail("模型榜至少保留 1 列展示指标");
-        }
-        if self.draft.quota.enabled && self.draft.quota.providers.is_empty() {
-            return self.fail("配额卡片至少启用 1 个提供方，或先关闭该卡片");
         }
 
         let mut out = self.draft.clone();
@@ -915,7 +857,6 @@ pub fn card_badge(cfg: &AppConfig, kind: CardKind) -> String {
             usize::from(cfg.it.show_hf) + usize::from(cfg.it.show_lobsters)
         ),
         CardKind::Aa => format!("{}", cfg.aa.limit),
-        CardKind::Quota => format!("{}", cfg.quota.providers.len()),
     }
 }
 
@@ -973,19 +914,6 @@ pub fn card_summary(cfg: &AppConfig, kind: CardKind) -> String {
             }
             format!("前 {} 个 · {} · {}", cfg.aa.limit, cols.join("/"), iv)
         }
-        CardKind::Quota => {
-            let names: Vec<String> = cfg
-                .quota
-                .providers
-                .iter()
-                .map(|p| match p.to_ascii_lowercase().as_str() {
-                    "agy" => "AGY".into(),
-                    "codex" => "Codex".into(),
-                    other => other.to_owned(),
-                })
-                .collect();
-            format!("{} · {}", names.join(" · "), iv)
-        }
     }
 }
 
@@ -1010,7 +938,7 @@ mod tests {
 
         ed.apply_preset(BoardPreset::Markets);
         assert!(ed.draft.stocks.enabled && ed.draft.gold.enabled && ed.draft.funds.enabled && ed.draft.fx.enabled);
-        assert!(!ed.draft.npm.enabled && !ed.draft.hn.enabled && !ed.draft.it.enabled && !ed.draft.aa.enabled && !ed.draft.quota.enabled);
+        assert!(!ed.draft.npm.enabled && !ed.draft.hn.enabled && !ed.draft.it.enabled && !ed.draft.aa.enabled);
     }
 
     #[test]

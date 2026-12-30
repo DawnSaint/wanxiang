@@ -134,7 +134,7 @@ fn modal_footer(s: &State, pal: &Pal) -> El {
     let cancel = action_btn("config/cancel", "取消", pal, false)
         .on_press(|s: &mut State, _: &mut rune::Tx| s.close_config());
     let save = action_btn("config/save", "保存并生效", pal, true)
-        .help("保存到 sources.toml 并立即刷新受影响的卡片 (Ctrl+S)")
+        .help(format!("保存到 {} 并立即刷新受影响的卡片 (Ctrl+S)", s.cfg_path.display()))
         .on_press(|s: &mut State, tx: &mut rune::Tx| {
             s.save_config(tx.clock());
         });
@@ -437,7 +437,6 @@ fn card_detail_content(s: &State, kind: CardKind, pal: &Pal) -> Vec<El> {
         CardKind::Hn => out.extend(hn_editor(s, pal)),
         CardKind::It => out.extend(it_editor(s, pal)),
         CardKind::Aa => out.extend(aa_editor(s, pal)),
-        CardKind::Quota => out.extend(quota_editor(s, pal)),
     }
     out
 }
@@ -453,7 +452,6 @@ fn common_card_settings(s: &State, kind: CardKind, pal: &Pal) -> El {
         }
         CardKind::Hn => &[("5分", 300), ("10分", 600), ("30分", 1800), ("1小时", 3600)],
         CardKind::Aa => &[("1小时", 3600), ("6小时", 21600), ("12小时", 43200), ("24小时", 86400)],
-        CardKind::Quota => &[("1分", 60), ("4分", 240), ("10分", 600), ("30分", 1800)],
     };
 
     let enable_row = row()
@@ -1328,145 +1326,6 @@ fn aa_editor(s: &State, pal: &Pal) -> Vec<El> {
                 section_heading("API Key（可选）", "在 artificialanalysis.ai 申请免费 Key；留空自动读取环境变量", pal),
                 row().w_full().gap(6.0).center_y().child(key_input).child(reveal_btn),
             ],
-        ),
-    ]
-}
-
-// ───────────────────────────── 9. Quotas ────────────────────────────────
-
-fn quota_editor(s: &State, pal: &Pal) -> Vec<El> {
-    let q = &s.editor.draft.quota;
-    let has_agy = q.providers.iter().any(|p| p.eq_ignore_ascii_case("agy"));
-    let has_codex = q.providers.iter().any(|p| p.eq_ignore_ascii_case("codex"));
-
-    let provider_toggles = row()
-        .w_full()
-        .gap(8.0)
-        .child(
-            preset_chip("config/quota/toggle/agy", "AGY 配额", has_agy, pal)
-                .on_press(|s: &mut State, _: &mut rune::Tx| s.editor.toggle_quota_provider("agy")),
-        )
-        .child(
-            preset_chip("config/quota/toggle/codex", "Codex 配额", has_codex, pal)
-                .on_press(|s: &mut State, _: &mut rune::Tx| s.editor.toggle_quota_provider("codex")),
-        );
-
-    let total = q.providers.len();
-    let order_rows: Vec<El> = q
-        .providers
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let lower = p.to_ascii_lowercase();
-            let label = match lower.as_str() {
-                "agy" => "AGY".to_owned(),
-                "codex" => "Codex".to_owned(),
-                _ => p.clone(),
-            };
-            row()
-                .key(format!("config/quota/order/{i}/{p}"))
-                .w_full()
-                .px(9.0)
-                .py(5.5)
-                .radius(8.0)
-                .gap(7.0)
-                .center_y()
-                .fill(pal.surface)
-                .child(text(label).font(f(12.0, 620.0)).color(pal.text).grow(1.0))
-                .child(
-                    mini_icon_btn(format!("config/quota/up/{i}"), "↑", "上移", i > 0, false, pal)
-                        .on_press(move |s: &mut State, _: &mut rune::Tx| s.editor.move_quota_provider(i, -1)),
-                )
-                .child(
-                    mini_icon_btn(
-                        format!("config/quota/down/{i}"),
-                        "↓",
-                        "下移",
-                        i + 1 < total,
-                        false,
-                        pal,
-                    )
-                    .on_press(move |s: &mut State, _: &mut rune::Tx| s.editor.move_quota_provider(i, 1)),
-                )
-        })
-        .collect();
-
-    let cmds = col()
-        .w_full()
-        .gap(7.0)
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(text("AGY 命令").font(f(11.0, 560.0)).color(pal.sub).w(68.0))
-                .child(
-                    styled_input(
-                        "config/quota/agy-cmd",
-                        "AGY 查询命令",
-                        &s.editor.quota_agy_cmd_input,
-                        "agy usage --json",
-                        pal,
-                    )
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .on_edit(|s: &mut State| &mut s.editor.quota_agy_cmd_input)
-                    .on_input_change(|s: &mut State, _: &mut rune::Tx| s.editor.sync_active_fields_into_draft()),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(text("Codex 命令").font(f(11.0, 560.0)).color(pal.sub).w(68.0))
-                .child(
-                    styled_input(
-                        "config/quota/codex-cmd",
-                        "Codex 查询命令",
-                        &s.editor.quota_codex_cmd_input,
-                        "codex app-server",
-                        pal,
-                    )
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .on_edit(|s: &mut State| &mut s.editor.quota_codex_cmd_input)
-                    .on_input_change(|s: &mut State, _: &mut rune::Tx| s.editor.sync_active_fields_into_draft()),
-                ),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .center_y()
-                .child(text("缓存目录").font(f(11.0, 560.0)).color(pal.sub).w(68.0))
-                .child(
-                    styled_input(
-                        "config/quota/codex-dir",
-                        "Codex 会话缓存目录",
-                        &s.editor.quota_codex_dir_input,
-                        "留空默认 ~/.codex/sessions",
-                        pal,
-                    )
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .on_edit(|s: &mut State| &mut s.editor.quota_codex_dir_input)
-                    .on_input_change(|s: &mut State, _: &mut rune::Tx| s.editor.sync_active_fields_into_draft()),
-                ),
-        );
-
-    vec![
-        section_box(
-            pal,
-            vec![
-                section_heading("展示配额提供方", "选择需要展示的本机 CLI 配额并调整先后顺序", pal),
-                provider_toggles,
-                col().w_full().gap(5.0).children(order_rows),
-            ],
-        ),
-        section_box(
-            pal,
-            vec![section_heading("本地 CLI 命令路径", "如命令不在 PATH 中可填写完整可执行路径", pal), cmds],
         ),
     ]
 }
